@@ -1,23 +1,29 @@
 """
-Configurable keyboard shortcuts.
+Configurable keyboard and mouse shortcuts.
 
-Every shortcut of the application is declared once in `SHORTCUT_DEFINITIONS`.
-The widgets that own the `QAction` or `QShortcut` objects register them with
-the `ShortcutManager`, which applies the user's key sequences (saved in the
-settings under `shortcuts/<id>`) and re-applies them as soon as they are
-changed in the settings dialog.
+Every keyboard shortcut of the application is declared once in
+`SHORTCUT_DEFINITIONS`. The widgets that own the `QAction` or `QShortcut`
+objects register them with the `ShortcutManager`, which applies the user's key
+sequences (saved in the settings under `shortcuts/<id>`) and re-applies them as
+soon as they are changed in the settings dialog.
+
+Mouse shortcuts (`MOUSE_SHORTCUT_DEFINITIONS`) are a mouse button with
+optional modifier keys, chosen from `MOUSE_BUTTON_CHOICES` and saved under
+`mouse_shortcuts/<id>`. The widgets check them in their mouse press events with
+`mouse_event_matches()`.
 """
 import json
 from dataclasses import dataclass
 
-from PySide6.QtCore import QKeyCombination, QObject, Signal
-from PySide6.QtGui import QAction, QKeySequence, QShortcut
+from PySide6.QtCore import QKeyCombination, QObject, Qt, Signal
+from PySide6.QtGui import QAction, QKeySequence, QMouseEvent, QShortcut
 
 from utils.settings import get_settings
 
 # Each action can have up to this many key sequences (primary + alternative).
 MAX_SEQUENCES_PER_SHORTCUT = 2
 SETTINGS_GROUP = 'shortcuts'
+MOUSE_SETTINGS_GROUP = 'mouse_shortcuts'
 
 
 @dataclass(frozen=True)
@@ -92,6 +98,85 @@ SHORTCUT_DEFINITIONS = (
 
 SHORTCUT_DEFINITIONS_BY_ID = {definition.id: definition
                               for definition in SHORTCUT_DEFINITIONS}
+
+
+@dataclass(frozen=True)
+class MouseShortcutDefinition:
+    id: str
+    label: str
+    # A key of `MOUSE_BUTTON_CHOICES`.
+    default: str
+
+
+@dataclass(frozen=True)
+class MouseButtonChoice:
+    label: str
+    button: Qt.MouseButton | None
+    modifiers: Qt.KeyboardModifier = Qt.KeyboardModifier.NoModifier
+
+
+MOUSE_BUTTON_CHOICES = {
+    'disabled': MouseButtonChoice('Disabled', None),
+    'middle': MouseButtonChoice('Middle click (scroll wheel)',
+                                Qt.MouseButton.MiddleButton),
+    'ctrl_middle': MouseButtonChoice('Ctrl+Middle click',
+                                     Qt.MouseButton.MiddleButton,
+                                     Qt.KeyboardModifier.ControlModifier),
+    'shift_middle': MouseButtonChoice('Shift+Middle click',
+                                      Qt.MouseButton.MiddleButton,
+                                      Qt.KeyboardModifier.ShiftModifier),
+    'back': MouseButtonChoice('Back button (mouse 4)',
+                              Qt.MouseButton.BackButton),
+    'forward': MouseButtonChoice('Forward button (mouse 5)',
+                                 Qt.MouseButton.ForwardButton),
+}
+
+MOUSE_SHORTCUT_DEFINITIONS = (
+    # Works on the image viewer (current image) and on the image list (the
+    # image under the cursor).
+    MouseShortcutDefinition('open_image_in_default_app_mouse',
+                            'Open image in default app', 'middle'),
+)
+
+MOUSE_SHORTCUT_DEFINITIONS_BY_ID = {
+    definition.id: definition for definition in MOUSE_SHORTCUT_DEFINITIONS}
+
+# Modifier keys compared when matching mouse shortcuts (the keypad modifier
+# is ignored).
+MOUSE_MODIFIER_MASK = (Qt.KeyboardModifier.ControlModifier
+                       | Qt.KeyboardModifier.ShiftModifier
+                       | Qt.KeyboardModifier.AltModifier
+                       | Qt.KeyboardModifier.MetaModifier)
+
+
+def get_mouse_choice(shortcut_id: str) -> str:
+    """The key of the `MOUSE_BUTTON_CHOICES` assigned to a mouse shortcut."""
+    definition = MOUSE_SHORTCUT_DEFINITIONS_BY_ID[shortcut_id]
+    choice = get_settings().value(f'{MOUSE_SETTINGS_GROUP}/{shortcut_id}',
+                                  definition.default, type=str)
+    if choice not in MOUSE_BUTTON_CHOICES:
+        return definition.default
+    return choice
+
+
+def set_mouse_choice(shortcut_id: str, choice: str):
+    definition = MOUSE_SHORTCUT_DEFINITIONS_BY_ID[shortcut_id]
+    if choice not in MOUSE_BUTTON_CHOICES:
+        raise KeyError(f'Unknown mouse button choice: {choice}')
+    settings = get_settings()
+    key = f'{MOUSE_SETTINGS_GROUP}/{shortcut_id}'
+    if choice == definition.default:
+        settings.remove(key)
+    else:
+        settings.setValue(key, choice)
+
+
+def mouse_event_matches(shortcut_id: str, event: QMouseEvent) -> bool:
+    """Whether a mouse press event triggers the given mouse shortcut."""
+    choice = MOUSE_BUTTON_CHOICES[get_mouse_choice(shortcut_id)]
+    if choice.button is None or event.button() != choice.button:
+        return False
+    return (event.modifiers() & MOUSE_MODIFIER_MASK) == choice.modifiers
 
 
 def normalize_sequence(sequence: str) -> str:
@@ -191,7 +276,9 @@ class ShortcutManager(QObject):
         self.shortcuts_changed.emit()
 
     def reset_all(self):
-        get_settings().remove(SETTINGS_GROUP)
+        settings = get_settings()
+        settings.remove(SETTINGS_GROUP)
+        settings.remove(MOUSE_SETTINGS_GROUP)
         for shortcut_id in SHORTCUT_DEFINITIONS_BY_ID:
             self.apply(shortcut_id)
         self.shortcuts_changed.emit()

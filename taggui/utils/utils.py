@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
 
 
@@ -44,3 +46,8 @@ def get_confirmation_dialog_reply(title: str, question: str) -> int:
     """Display a confirmation dialog and return the user's reply."""
     confirmation_dialog = ConfirmationDialog(title, question)
     return confirmation_dialog.exec()
+
+
+def open_in_default_app(path: Path):
+    """Open a file with the application associated with its type."""
+    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))

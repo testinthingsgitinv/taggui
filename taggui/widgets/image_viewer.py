@@ -1,11 +1,13 @@
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, QSize, Qt, Slot
-from PySide6.QtGui import QImageReader, QPixmap, QResizeEvent
+from PySide6.QtGui import QImageReader, QMouseEvent, QPixmap, QResizeEvent
 from PySide6.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from models.proxy_image_list_model import ProxyImageListModel
 from utils.image import Image
+from utils.shortcuts import mouse_event_matches
+from utils.utils import open_in_default_app
 
 
 class ImageLabel(QLabel):
@@ -17,6 +19,15 @@ class ImageLabel(QLabel):
                            QSizePolicy.Policy.Expanding)
         # This allows the label to shrink.
         self.setMinimumSize(QSize(1, 1))
+
+    def mousePressEvent(self, event: QMouseEvent):
+        if (self.image_path
+                and mouse_event_matches('open_image_in_default_app_mouse',
+                                        event)):
+            open_in_default_app(self.image_path)
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def resizeEvent(self, event: QResizeEvent):
         """Reload the image whenever the label is resized."""

@@ -231,6 +231,10 @@ action can have a main and an alternative key combination. Changes apply
 immediately, shortcuts used by more than one action are highlighted, and
 `Reset All to Defaults` restores the original keys.
 
+- Open the image in the default app: middle click (scroll wheel) on the image
+  viewer or on an image in the `Images` pane. The mouse button can be changed
+  in the `Mouse` section of the `Shortcuts` tab.
+
 - ⭐ Previous / next image: `Ctrl`+`Up` / `Down` (just `Up` / `Down` also works
   in some cases)
 - Jump to the first untagged image: `Ctrl`+`J`

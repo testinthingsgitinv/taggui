@@ -5,9 +5,9 @@ from operator import or_
 from pathlib import Path
 
 from PySide6.QtCore import (QFile, QItemSelection, QItemSelectionModel,
-                            QItemSelectionRange, QModelIndex, QSize, QUrl, Qt,
+                            QItemSelectionRange, QModelIndex, QSize, Qt,
                             Signal, Slot)
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDockWidget,
                                QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QListView, QMenu, QMessageBox, QVBoxLayout,
@@ -20,8 +20,9 @@ from models.proxy_image_list_model import ProxyImageListModel
 from utils.image import Image
 from utils.settings import get_settings
 from utils.settings_widgets import SettingsComboBox
-from utils.shortcuts import get_shortcut_manager
-from utils.utils import get_confirmation_dialog_reply, pluralize
+from utils.shortcuts import get_shortcut_manager, mouse_event_matches
+from utils.utils import (get_confirmation_dialog_reply, open_in_default_app,
+                         pluralize)
 
 
 def replace_filter_wildcards(filter_: str | list) -> str | list:
@@ -174,6 +175,17 @@ class ImageListView(QListView):
         self.selectionModel().selectionChanged.connect(
             self.update_context_menu_actions)
 
+    def mousePressEvent(self, event: QMouseEvent):
+        if mouse_event_matches('open_image_in_default_app_mouse', event):
+            # Open the image under the cursor without changing the selection.
+            index = self.indexAt(event.position().toPoint())
+            if index.isValid():
+                image: Image = index.data(Qt.ItemDataRole.UserRole)
+                open_in_default_app(image.path)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
     def contextMenuEvent(self, event):
         self.context_menu.exec_(event.globalPos())
 
@@ -319,8 +331,7 @@ class ImageListView(QListView):
     @Slot()
     def open_image(self):
         selected_images = self.get_selected_images()
-        image_path = selected_images[0].path
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(image_path)))
+        open_in_default_app(selected_images[0].path)
 
     @Slot()
     def update_context_menu_actions(self):

@@ -1,12 +1,14 @@
 from PySide6.QtCore import Slot
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QComboBox, QFrame, QGridLayout, QHBoxLayout,
                                QKeySequenceEdit, QLabel, QMessageBox,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from utils.shortcuts import (MAX_SEQUENCES_PER_SHORTCUT, SHORTCUT_DEFINITIONS,
-                             SHORTCUT_DEFINITIONS_BY_ID, find_conflicts,
-                             get_sequences, get_shortcut_manager)
+from utils.shortcuts import (MAX_SEQUENCES_PER_SHORTCUT, MOUSE_BUTTON_CHOICES,
+                             MOUSE_SHORTCUT_DEFINITIONS,
+                             SHORTCUT_DEFINITIONS, SHORTCUT_DEFINITIONS_BY_ID,
+                             find_conflicts, get_mouse_choice, get_sequences,
+                             get_shortcut_manager, set_mouse_choice)
 
 PORTABLE_TEXT = QKeySequence.SequenceFormat.PortableText
 NATIVE_TEXT = QKeySequence.SequenceFormat.NativeText
@@ -27,6 +29,7 @@ class ShortcutsSettingsTab(QWidget):
         # does not save anything.
         self.is_populating = False
         self.editors: dict[str, list[QKeySequenceEdit]] = {}
+        self.mouse_combo_boxes: dict[str, QComboBox] = {}
 
         layout = QVBoxLayout(self)
         info_label = QLabel(
@@ -66,6 +69,24 @@ class ShortcutsSettingsTab(QWidget):
                 editors.append(editor)
             self.editors[definition.id] = editors
             row += 1
+        # Mouse shortcuts: a mouse button (with optional modifier keys) chosen
+        # from a list, since mouse buttons cannot be typed into a key sequence
+        # editor.
+        mouse_category_label = QLabel('<b>Mouse</b>')
+        mouse_category_label.setContentsMargins(0, 10, 0, 0)
+        grid_layout.addWidget(mouse_category_label, row, 0, 1, 3)
+        row += 1
+        for definition in MOUSE_SHORTCUT_DEFINITIONS:
+            grid_layout.addWidget(QLabel(definition.label), row, 0)
+            combo_box = QComboBox()
+            for choice_key, choice in MOUSE_BUTTON_CHOICES.items():
+                combo_box.addItem(choice.label, userData=choice_key)
+            combo_box.currentIndexChanged.connect(
+                lambda _, shortcut_id=definition.id:
+                self.save_mouse_shortcut(shortcut_id))
+            grid_layout.addWidget(combo_box, row, 1, 1, 2)
+            self.mouse_combo_boxes[definition.id] = combo_box
+            row += 1
         scroll_area = QScrollArea()
         scroll_area.setWidgetResizable(True)
         scroll_area.setFrameShape(QFrame.Shape.NoFrame)
@@ -96,6 +117,9 @@ class ShortcutsSettingsTab(QWidget):
                 sequence = (sequences[index] if index < len(sequences)
                             else '')
                 editor.setKeySequence(QKeySequence(sequence, PORTABLE_TEXT))
+        for shortcut_id, combo_box in self.mouse_combo_boxes.items():
+            combo_box.setCurrentIndex(
+                combo_box.findData(get_mouse_choice(shortcut_id)))
         self.is_populating = False
         self.update_conflicts()
 
@@ -107,6 +131,13 @@ class ShortcutsSettingsTab(QWidget):
                      for editor in self.editors[shortcut_id]]
         self.shortcut_manager.set_sequences(shortcut_id, sequences)
         self.update_conflicts()
+
+    @Slot()
+    def save_mouse_shortcut(self, shortcut_id: str):
+        if self.is_populating:
+            return
+        set_mouse_choice(shortcut_id,
+                         self.mouse_combo_boxes[shortcut_id].currentData())
 
     def update_conflicts(self):
         sequences_by_id = {shortcut_id: get_sequences(shortcut_id)
