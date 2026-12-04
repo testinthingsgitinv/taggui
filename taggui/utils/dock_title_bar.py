@@ -5,17 +5,19 @@ Qt cannot add buttons to the native dock title bar, so this replaces it. The
 panes can still be dragged by their title bar to another dock area, but they
 cannot float as separate windows.
 
-Minimizing hides the contents of a pane and shrinks it to its title bar; the
-minimized panes are saved in the settings and restored on the next start. No
-maximum size is set on a minimized pane: a size constraint makes the main
-window stop showing the handles that resize the panes.
+Minimizing swaps the contents of a pane for an empty placeholder with no
+height, so that only the title bar remains; the minimized panes are saved in
+the settings and restored on the next start. The contents are swapped instead
+of hidden because Qt gives a dock widget with hidden contents a maximum width
+of zero, which locks the width of its whole column and removes the handle that
+resizes it.
 """
 from enum import Enum
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QLabel, QMainWindow,
-                               QToolButton, QWidget)
+                               QSizePolicy, QToolButton, QWidget)
 
 from utils.settings import get_settings
 
@@ -96,6 +98,15 @@ class DockTitleBar(QWidget):
         self.is_minimized = False
         # The height of the pane before it was minimized, to restore it.
         self.restore_height: int | None = None
+        # The contents of the pane while it is minimized.
+        self.contents: QWidget | None = None
+        # Shown in place of the contents while the pane is minimized. It has
+        # no height but no width limit, so the column can still be resized.
+        self.placeholder = QWidget(dock_widget)
+        self.placeholder.setSizePolicy(QSizePolicy.Policy.Preferred,
+                                       QSizePolicy.Policy.Fixed)
+        self.placeholder.setFixedHeight(0)
+        self.placeholder.hide()
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 2, 2, 2)
         layout.setSpacing(2)
@@ -143,21 +154,27 @@ class DockTitleBar(QWidget):
                                     Qt.Orientation.Vertical)
 
     def set_minimized(self, is_minimized: bool):
-        if is_minimized and not self.is_minimized:
-            self.restore_height = self.dock_widget.height()
+        if is_minimized == self.is_minimized:
+            return
         self.is_minimized = is_minimized
-        contents = self.dock_widget.widget()
-        if contents is not None:
-            contents.setVisible(not is_minimized)
         if is_minimized:
-            # Shrink the pane to its title bar so that the other panes get the
-            # space, after the layout has processed the hidden contents.
-            QTimer.singleShot(0, lambda: self.resize_dock_height(
-                self.dock_widget.minimumSizeHint().height()))
+            self.restore_height = self.dock_widget.height()
+            self.contents = self.dock_widget.widget()
+            # `setWidget()` does not delete or hide the previous widget.
+            self.dock_widget.setWidget(self.placeholder)
+            self.placeholder.show()
+            if self.contents is not None:
+                self.contents.hide()
             tool_tip = 'Restore'
         else:
+            if self.contents is not None:
+                self.dock_widget.setWidget(self.contents)
+                self.contents.show()
+                self.contents = None
+            self.placeholder.hide()
             if self.restore_height:
                 restore_height = self.restore_height
+                # Resize after the layout has processed the restored contents.
                 QTimer.singleShot(
                     0, lambda: self.resize_dock_height(restore_height))
             tool_tip = 'Minimize'

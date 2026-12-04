@@ -99,8 +99,8 @@ class MainWindow(QMainWindow):
         self.dock_widgets = (self.image_list, self.image_tags_editor,
                              self.image_caption_editor, self.all_tags_editor,
                              self.auto_captioner)
-        for dock_widget in self.dock_widgets:
-            install_dock_title_bar(dock_widget)
+        self.dock_title_bars = [install_dock_title_bar(dock_widget)
+                                for dock_widget in self.dock_widgets]
         # Set default widths for the dock widgets.
         # Temporarily set a size for the window so that the dock widgets can be
         # expanded to their default widths. If the window geometry was
@@ -188,6 +188,9 @@ class MainWindow(QMainWindow):
             for slot in slots:
                 shortcut.activated.connect(slot)
             shortcut_manager.register(shortcut_id, shortcut)
+        # The default arrangement of the panes, for View -> Reset Layout. It
+        # is saved before the user's layout is restored.
+        self.default_window_state = self.saveState()
         self.restore()
         self.image_tags_editor.tag_input_box.setFocus()
 
@@ -411,12 +414,33 @@ class MainWindow(QMainWindow):
         view_menu.addAction(self.toggle_image_caption_editor_action)
         view_menu.addAction(self.toggle_all_tags_editor_action)
         view_menu.addAction(self.toggle_auto_captioner_action)
+        view_menu.addSeparator()
+        reset_layout_action = QAction('Reset Layout', parent=self)
+        reset_layout_action.triggered.connect(self.reset_layout)
+        view_menu.addAction(reset_layout_action)
 
         help_menu = menu_bar.addMenu('Help')
         open_github_repository_action = QAction('GitHub', parent=self)
         open_github_repository_action.triggered.connect(
             lambda: QDesktopServices.openUrl(QUrl(GITHUB_REPOSITORY_URL)))
         help_menu.addAction(open_github_repository_action)
+
+    @Slot()
+    def reset_layout(self):
+        """Restore every pane and go back to the default arrangement."""
+        for title_bar in self.dock_title_bars:
+            title_bar.set_minimized(False)
+        for dock_widget in self.dock_widgets:
+            dock_widget.show()
+        self.restoreState(self.default_window_state)
+        image_list_image_width = self.settings.value(
+            'image_list_image_width',
+            defaultValue=DEFAULT_SETTINGS['image_list_image_width'], type=int)
+        self.resizeDocks([self.image_list, self.image_tags_editor,
+                          self.all_tags_editor],
+                         [int(image_list_image_width * 2.5)] * 3,
+                         Qt.Orientation.Horizontal)
+        self.all_tags_editor.raise_()
 
     @Slot()
     def show_export_dataset_dialog(self):

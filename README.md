@@ -287,7 +287,8 @@ immediately, shortcuts used by more than one action are highlighted, and
   A minimized pane keeps only its title bar, and the same button (now a
   square) restores it. Minimized panes stay minimized after restarting TagGUI.
   Panes can be dragged by their title bar to another side of the window, but
-  they cannot float as separate windows.
+  they cannot float as separate windows. `View` -> `Reset Layout` restores
+  every pane and the default arrangement.
 - Open the image in the default app: middle click (scroll wheel) on the image
   viewer or on an image in the `Images` pane. The mouse button can be changed
   in the `Mouse` section of the `Shortcuts` tab.
