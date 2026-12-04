@@ -9,9 +9,20 @@ class Joycaption(AutoCaptioningModel):
     dtype = torch.bfloat16
     transformers_model_class = LlavaForConditionalGeneration
 
+    def get_vision_tower(self):
+        # Since Transformers 4.52 (and in v5), the vision tower lives in the
+        # inner `LlavaModel` (`model.model.vision_tower`). Older versions
+        # exposed it directly on `LlavaForConditionalGeneration`.
+        inner_model = getattr(self.model, 'model', None)
+        vision_tower = getattr(inner_model, 'vision_tower', None)
+        if vision_tower is None:
+            vision_tower = self.model.vision_tower
+        return vision_tower
+
     def monkey_patch_after_loading(self) -> None:
         if self.load_in_4_bit:
-            attention = self.model.vision_tower.vision_model.head.attention
+            vision_tower = self.get_vision_tower()
+            attention = vision_tower.vision_model.head.attention
             # JoyCaption's out-projection layer is not dynamically quantizable,
             # so if it was converted into `nn.Linear4bit`, replace it with the
             # original `nn.Linear`.

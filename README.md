@@ -52,6 +52,19 @@ files.
 
 In addition to manual tagging, you can automatically generate captions or tags
 for your images inside TagGUI.
+
+This fork ships two models:
+
+- [PixAI Tagger v1.0](https://huggingface.co/pixai-labs/pixai-tagger-v1.0)
+  (`pixai-labs/pixai-tagger-v1.0`): Danbooru-style tags in six categories
+  (character, copyright, style/artist, general, meta and rating). The model
+  code is loaded from its Hugging Face repository (`trust_remote_code`).
+- [JoyCaption Beta One](https://huggingface.co/fancyfeast/llama-joycaption-beta-one-hf-llava)
+  (`fancyfeast/llama-joycaption-beta-one-hf-llava`): natural language
+  captions.
+
+Support for the older models of upstream TagGUI (WD Tagger, Florence-2, LLaVA,
+Moondream, Phi-3-Vision, Kosmos-2, BLIP-2, ...) was removed.
 GPU generation requires a compatible NVIDIA GPU, and CPU generation is also
 supported.
 
@@ -92,18 +105,23 @@ For example, you can put `appears,seems,possibly` to prevent the model from
 using an uncertain tone in the captions.
 The words may still be generated due to limitations related to tokenization.
 
-`Include in caption`: Words or phrases that should be present somewhere in the
-generated captions.
-You can separate multiple words or phrases with commas (`,`).
-You can also allow the captioning model to choose from a group of words or
-phrases by separating them with `|`.
-For example, if you put `cat,orange|white|black`, the model will attempt to
-generate captions that contain the word `cat` and either `orange`, `white`,
-or `black`.
-It is not guaranteed that all of your specifications will be met.
+### PixAI Tagger parameters
 
-`Tags to exclude` (WD Tagger models): Tags that should not be generated,
-separated by commas.
+`Categories`: Which tag categories are written to the caption, and the minimum
+probability of each one.
+The defaults are the thresholds recommended by the model card (general 0.17,
+character 0.27, style 0.15, copyright 0.24, meta 0.17, rating 0.41).
+By default, the character, copyright and general tags are included.
+The tags are written in the order character, copyright, style, general, meta,
+rating.
+
+`Maximum general tags`: The maximum number of general tags per image, keeping
+the most probable ones.
+
+`Replace underscores with spaces`: Writes `long hair` instead of `long_hair`.
+Kaomoji tags such as `^_^` are left unchanged.
+
+`Tags to exclude`: Tags that should not be generated, separated by commas.
 
 Many of the other generation parameters are described in the
 [Hugging Face documentation](https://huggingface.co/docs/transformers/main/en/main_classes/text_generation#transformers.GenerationConfig).

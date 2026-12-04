@@ -7,7 +7,7 @@ import numpy as np
 import torch
 from PIL import Image as PilImage
 from PIL.ImageOps import exif_transpose
-from transformers import (AutoModelForVision2Seq, AutoProcessor,
+from transformers import (AutoModelForImageTextToText, AutoProcessor,
                           BatchFeature, BitsAndBytesConfig)
 from transformers.utils.import_utils import is_torch_bf16_gpu_available
 
@@ -43,7 +43,7 @@ class AutoCaptioningModel:
     # models that do not have a safetensors version.
     use_safetensors = True
     model_load_context_manager = nullcontext()
-    transformers_model_class = AutoModelForVision2Seq
+    transformers_model_class = AutoModelForImageTextToText
     image_mode = 'RGB'
 
     def __init__(self,
@@ -64,7 +64,6 @@ class AutoCaptioningModel:
                                if self.device.type == 'cuda' else {})
         self.load_in_4_bit = caption_settings['load_in_4_bit']
         self.bad_words_string = caption_settings['bad_words']
-        self.forced_words_string = caption_settings['forced_words']
         self.remove_tag_separators = caption_settings['remove_tag_separators']
         self.generation_parameters = caption_settings['generation_parameters']
         self.beam_count = self.generation_parameters['num_beams']
@@ -85,9 +84,6 @@ class AutoCaptioningModel:
         return None
 
     def get_error_message(self) -> str | None:
-        if self.forced_words_string.strip() and self.beam_count < 2:
-            return ('`Number of beams` must be greater than 1 when `Include '
-                    'in caption` is not empty.')
         return self.get_additional_error_message()
 
     def get_processor(self):
@@ -95,8 +91,13 @@ class AutoCaptioningModel:
                                              trust_remote_code=True)
 
     def get_model_load_arguments(self) -> dict:
+        # `use_kernels=False`: since Transformers 5.25, Hub kernels are on by
+        # default and swap RMSNorm for a Triton (Liger) kernel, which fails on
+        # Windows because Triton has no official Windows build
+        # (huggingface/transformers#51653).
         arguments = {'device_map': self.device, 'trust_remote_code': True,
-                     'use_safetensors': self.use_safetensors}
+                     'use_safetensors': self.use_safetensors,
+                     'use_kernels': False}
         if self.load_in_4_bit:
             quantization_config = BitsAndBytesConfig(
                 load_in_4bit=True,
@@ -107,7 +108,7 @@ class AutoCaptioningModel:
             )
             arguments['quantization_config'] = quantization_config
         if self.device.type == 'cuda':
-            arguments['torch_dtype'] = self.dtype
+            arguments['dtype'] = self.dtype
         return arguments
 
     def load_model(self, model_load_arguments: dict):
@@ -133,9 +134,7 @@ class AutoCaptioningModel:
         models_directory_path = self.thread.models_directory_path
         if models_directory_path:
             config_path = models_directory_path / self.model_id / 'config.json'
-            tags_path = (models_directory_path / self.model_id
-                         / 'selected_tags.csv')
-            if config_path.is_file() or tags_path.is_file():
+            if config_path.is_file():
                 self.model_id = str(models_directory_path / self.model_id)
         # If the processor and model were previously loaded, use them.
         processor = self.thread_parent.processor
@@ -248,25 +247,6 @@ class AutoCaptioningModel:
                                        add_special_tokens=False).input_ids
         return bad_words_ids
 
-    def get_forced_words_ids(self) -> list[list[list[int]]] | None:
-        if not self.forced_words_string.strip():
-            return None
-        word_groups = re.split(r'(?<!\\),', self.forced_words_string)
-        forced_words_ids = []
-        for word_group in word_groups:
-            word_group = word_group.strip().replace(r'\,', ',')
-            words = re.split(r'(?<!\\)\|', word_group)
-            words = [word.strip() for word in words if word.strip()]
-            if not words:
-                continue
-            words = [word.replace(r'\|', '|') for word in words]
-            words_ids = self.tokenizer(words,
-                                       add_special_tokens=False).input_ids
-            forced_words_ids.append(words_ids)
-        if not forced_words_ids:
-            return None
-        return forced_words_ids
-
     @staticmethod
     def get_additional_generation_parameters() -> dict:
         return {}
@@ -302,13 +282,12 @@ class AutoCaptioningModel:
         generation_model = self.get_generation_model()
         self.tokenizer = self.get_tokenizer()
         bad_words_ids = self.get_bad_words_ids()
-        forced_words_ids = self.get_forced_words_ids()
         additional_generation_parameters = (
             self.get_additional_generation_parameters())
         with torch.inference_mode():
             generated_token_ids = generation_model.generate(
                 **model_inputs, bad_words_ids=bad_words_ids,
-                force_words_ids=forced_words_ids, **self.generation_parameters,
+                **self.generation_parameters,
                 **additional_generation_parameters)
         caption = self.get_caption_from_generated_tokens(generated_token_ids,
                                                          image_prompt)

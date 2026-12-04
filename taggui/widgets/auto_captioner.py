@@ -9,7 +9,11 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QDockWidget, QFormLayout,
                                QVBoxLayout, QWidget)
 
 from auto_captioning.captioning_thread import CaptioningThread
-from auto_captioning.models.wd_tagger import WdTagger
+from auto_captioning.models.pixai_tagger import (CATEGORIES,
+                                                 CATEGORY_LABELS,
+                                                 DEFAULT_ENABLED_CATEGORIES,
+                                                 DEFAULT_THRESHOLDS,
+                                                 PixaiTagger)
 from auto_captioning.models_list import MODELS, get_model_class
 from dialogs.caption_multiple_images_dialog import CaptionMultipleImagesDialog
 from models.image_list_model import ImageListModel
@@ -110,36 +114,62 @@ class CaptionSettingsForm(QVBoxLayout):
         basic_settings_form.addRow(self.load_in_4_bit_container)
         basic_settings_form.addRow(self.remove_tag_separators_container)
 
-        self.wd_tagger_settings_form_container = QWidget()
-        wd_tagger_settings_form = QFormLayout(
-            self.wd_tagger_settings_form_container)
-        wd_tagger_settings_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
-        wd_tagger_settings_form.setFieldGrowthPolicy(
+        self.tagger_settings_form_container = QWidget()
+        tagger_settings_form = QFormLayout(
+            self.tagger_settings_form_container)
+        tagger_settings_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        tagger_settings_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.show_probabilities_check_box = SettingsBigCheckBox(
-            key='wd_tagger_show_probabilities', default=True)
-        self.min_probability_spin_box = FocusedScrollSettingsDoubleSpinBox(
-            key='wd_tagger_min_probability', default=0.4, minimum=0.01,
-            maximum=1)
-        self.min_probability_spin_box.setSingleStep(0.01)
-        self.max_tags_spin_box = FocusedScrollSettingsSpinBox(
-            key='wd_tagger_max_tags', default=30, minimum=1, maximum=999)
+            key='pixai_tagger_show_probabilities', default=True)
+        self.replace_underscores_check_box = SettingsBigCheckBox(
+            key='pixai_tagger_replace_underscores', default=True)
+        self.max_general_tags_spin_box = FocusedScrollSettingsSpinBox(
+            key='pixai_tagger_max_general_tags', default=50, minimum=1,
+            maximum=999)
+        tagger_settings_form.addRow('Show probabilities',
+                                    self.show_probabilities_check_box)
+        tagger_settings_form.addRow('Replace underscores with spaces',
+                                    self.replace_underscores_check_box)
+        tagger_settings_form.addRow('Maximum general tags',
+                                    self.max_general_tags_spin_box)
+        tagger_settings_form.addRow(HorizontalLine())
+        tagger_settings_form.addRow(QLabel('Categories (include / minimum '
+                                           'probability)'))
+        # One row per category: a check box to include it in the caption and
+        # its minimum probability. The defaults are the model's recommended
+        # thresholds.
+        self.category_check_boxes: dict[str, SettingsBigCheckBox] = {}
+        self.category_threshold_spin_boxes: dict[
+            str, FocusedScrollSettingsDoubleSpinBox] = {}
+        for category in CATEGORIES:
+            check_box = SettingsBigCheckBox(
+                key=f'pixai_tagger_{category}_enabled',
+                default=category in DEFAULT_ENABLED_CATEGORIES)
+            threshold_spin_box = FocusedScrollSettingsDoubleSpinBox(
+                key=f'pixai_tagger_{category}_threshold',
+                default=DEFAULT_THRESHOLDS[category], minimum=0.01, maximum=1)
+            threshold_spin_box.setSingleStep(0.01)
+            threshold_spin_box.setEnabled(check_box.isChecked())
+            check_box.toggled.connect(threshold_spin_box.setEnabled)
+            row_layout = QHBoxLayout()
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.addWidget(check_box)
+            row_layout.addWidget(threshold_spin_box, stretch=1)
+            tagger_settings_form.addRow(CATEGORY_LABELS[category], row_layout)
+            self.category_check_boxes[category] = check_box
+            self.category_threshold_spin_boxes[category] = threshold_spin_box
         tags_to_exclude_form = QFormLayout()
         tags_to_exclude_form.setRowWrapPolicy(
             QFormLayout.RowWrapPolicy.WrapAllRows)
         tags_to_exclude_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.tags_to_exclude_text_edit = SettingsPlainTextEdit(
-            key='wd_tagger_tags_to_exclude')
+            key='pixai_tagger_tags_to_exclude')
         tags_to_exclude_form.addRow('Tags to exclude',
                                     self.tags_to_exclude_text_edit)
         set_text_edit_height(self.tags_to_exclude_text_edit, 4)
-        wd_tagger_settings_form.addRow('Show probabilities',
-                                       self.show_probabilities_check_box)
-        wd_tagger_settings_form.addRow('Minimum probability',
-                                       self.min_probability_spin_box)
-        wd_tagger_settings_form.addRow('Maximum tags', self.max_tags_spin_box)
-        wd_tagger_settings_form.addRow(tags_to_exclude_form)
+        tagger_settings_form.addRow(tags_to_exclude_form)
 
         self.toggle_advanced_settings_form_button = TallPushButton(
             'Show Advanced Settings')
@@ -150,19 +180,15 @@ class CaptionSettingsForm(QVBoxLayout):
         advanced_settings_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         advanced_settings_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-        bad_forced_words_form = QFormLayout()
-        bad_forced_words_form.setRowWrapPolicy(
+        bad_words_form = QFormLayout()
+        bad_words_form.setRowWrapPolicy(
             QFormLayout.RowWrapPolicy.WrapAllRows)
-        bad_forced_words_form.setFieldGrowthPolicy(
+        bad_words_form.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.bad_words_line_edit = SettingsLineEdit(key='bad_words')
         self.bad_words_line_edit.setClearButtonEnabled(True)
-        self.forced_words_line_edit = SettingsLineEdit(key='forced_words')
-        self.forced_words_line_edit.setClearButtonEnabled(True)
-        bad_forced_words_form.addRow('Discourage from caption',
-                                     self.bad_words_line_edit)
-        bad_forced_words_form.addRow('Include in caption',
-                                     self.forced_words_line_edit)
+        bad_words_form.addRow('Discourage from caption',
+                              self.bad_words_line_edit)
         self.min_new_token_count_spin_box = FocusedScrollSettingsSpinBox(
             key='min_new_tokens', default=1, minimum=1, maximum=999)
         self.max_new_token_count_spin_box = FocusedScrollSettingsSpinBox(
@@ -190,7 +216,7 @@ class CaptionSettingsForm(QVBoxLayout):
             key='no_repeat_ngram_size', default=3, minimum=0, maximum=5)
         self.gpu_index_spin_box = FocusedScrollSettingsSpinBox(
             key='gpu_index', default=0, minimum=0, maximum=9)
-        advanced_settings_form.addRow(bad_forced_words_form)
+        advanced_settings_form.addRow(bad_words_form)
         advanced_settings_form.addRow(HorizontalLine())
         advanced_settings_form.addRow('Minimum tokens',
                                       self.min_new_token_count_spin_box)
@@ -215,7 +241,7 @@ class CaptionSettingsForm(QVBoxLayout):
         self.advanced_settings_form_container.hide()
 
         self.addLayout(basic_settings_form)
-        self.addWidget(self.wd_tagger_settings_form_container)
+        self.addWidget(self.tagger_settings_form_container)
         self.horizontal_line = HorizontalLine()
         self.addWidget(self.horizontal_line)
         self.addWidget(self.toggle_advanced_settings_form_button)
@@ -249,13 +275,9 @@ class CaptionSettingsForm(QVBoxLayout):
         models_directory_path = Path(models_directory_path)
         print(f'Loading local auto-captioning model paths under '
               f'{models_directory_path}...')
-        # Auto-captioning models have a `config.json` file.
+        # Auto-captioning and tagger models have a `config.json` file.
         config_paths = set(models_directory_path.glob('**/config.json'))
-        # WD Tagger models have a `selected_tags.csv` file.
-        selected_tags_paths = set(
-            models_directory_path.glob('**/selected_tags.csv'))
-        model_directory_paths = [str(path.parent) for path
-                                 in config_paths | selected_tags_paths]
+        model_directory_paths = [str(path.parent) for path in config_paths]
         model_directory_paths.sort()
         print(f'Loaded {len(model_directory_paths)} model '
               f'{pluralize("path", len(model_directory_paths))}.')
@@ -263,32 +285,30 @@ class CaptionSettingsForm(QVBoxLayout):
 
     @Slot(str)
     def show_settings_for_model(self, model_id: str):
-        wd_tagger_widgets = [self.wd_tagger_settings_form_container]
-        non_wd_tagger_widgets = [
+        tagger_widgets = [self.tagger_settings_form_container]
+        non_tagger_widgets = [
             self.prompt_label,
             self.prompt_text_edit,
             self.caption_start_label,
             self.caption_start_line_edit,
-            self.device_label,
-            self.device_combo_box,
             self.load_in_4_bit_container,
             self.remove_tag_separators_container,
             self.horizontal_line,
             self.toggle_advanced_settings_form_button,
             self.advanced_settings_form_container
         ]
-        is_wd_tagger_model = get_model_class(model_id) == WdTagger
-        for widget in wd_tagger_widgets:
-            widget.setVisible(is_wd_tagger_model)
-        for widget in non_wd_tagger_widgets:
-            widget.setVisible(not is_wd_tagger_model)
+        is_tagger_model = get_model_class(model_id) == PixaiTagger
+        for widget in tagger_widgets:
+            widget.setVisible(is_tagger_model)
+        for widget in non_tagger_widgets:
+            widget.setVisible(not is_tagger_model)
         self.set_load_in_4_bit_visibility(self.device_combo_box.currentText())
 
     @Slot(str)
     def set_load_in_4_bit_visibility(self, device: str):
         model_id = self.model_combo_box.currentText()
-        is_wd_tagger_model = get_model_class(model_id) == WdTagger
-        if is_wd_tagger_model:
+        is_tagger_model = get_model_class(model_id) == PixaiTagger
+        if is_tagger_model:
             self.load_in_4_bit_container.setVisible(False)
             return
         is_load_in_4_bit_available = (self.is_bitsandbytes_available
@@ -318,7 +338,6 @@ class CaptionSettingsForm(QVBoxLayout):
             'remove_tag_separators':
                 self.remove_tag_separators_check_box.isChecked(),
             'bad_words': self.bad_words_line_edit.text(),
-            'forced_words': self.forced_words_line_edit.text(),
             'generation_parameters': {
                 'min_new_tokens': self.min_new_token_count_spin_box.value(),
                 'max_new_tokens': self.max_new_token_count_spin_box.value(),
@@ -332,13 +351,22 @@ class CaptionSettingsForm(QVBoxLayout):
                 'no_repeat_ngram_size':
                     self.no_repeat_ngram_size_spin_box.value()
             },
-            'wd_tagger_settings': {
+            'pixai_tagger_settings': {
                 'show_probabilities':
                     self.show_probabilities_check_box.isChecked(),
-                'min_probability': self.min_probability_spin_box.value(),
-                'max_tags': self.max_tags_spin_box.value(),
+                'replace_underscores':
+                    self.replace_underscores_check_box.isChecked(),
+                'max_general_tags': self.max_general_tags_spin_box.value(),
                 'tags_to_exclude':
-                    self.tags_to_exclude_text_edit.toPlainText()
+                    self.tags_to_exclude_text_edit.toPlainText(),
+                'categories': {
+                    category: {
+                        'enabled':
+                            self.category_check_boxes[category].isChecked(),
+                        'threshold': self.category_threshold_spin_boxes[
+                            category].value()
+                    } for category in CATEGORIES
+                }
             }
         }
 
