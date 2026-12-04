@@ -283,9 +283,11 @@ action can have a main and an alternative key combination. Changes apply
 immediately, shortcuts used by more than one action are highlighted, and
 `Reset All to Defaults` restores the original keys.
 
-- Minimize a pane: the `_` button in its title bar, next to the float and
-  close buttons. A minimized pane keeps only its title bar, and the same button
-  restores it. Minimized panes stay minimized after restarting TagGUI.
+- Minimize a pane: the `_` button in its title bar, next to the close button.
+  A minimized pane keeps only its title bar, and the same button (now a
+  square) restores it. Minimized panes stay minimized after restarting TagGUI.
+  Panes can be dragged by their title bar to another side of the window, but
+  they cannot float as separate windows.
 - Open the image in the default app: middle click (scroll wheel) on the image
   viewer or on an image in the `Images` pane. The mouse button can be changed
   in the `Mouse` section of the `Shortcuts` tab.

@@ -1,21 +1,48 @@
 """
-Title bar for the dock widgets (panes) with a minimize button next to the
-float and close buttons.
+Title bar for the dock widgets (panes) with minimize and close buttons.
 
 Qt cannot add buttons to the native dock title bar, so this replaces it. The
-dock widget still handles dragging and double-clicking the title bar to float
-it. Minimizing hides the contents of the pane and keeps only the title bar;
-the minimized panes are saved in the settings and restored on the next start.
+panes can still be dragged by their title bar to another dock area, but they
+cannot float as separate windows.
+
+Minimizing hides the contents of a pane and shrinks it to its title bar; the
+minimized panes are saved in the settings and restored on the next start. No
+maximum size is set on a minimized pane: a size constraint makes the main
+window stop showing the handles that resize the panes.
 """
-from PySide6.QtCore import QSize, Qt, Slot
-from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QLabel, QStyle,
+from enum import Enum
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, QTimer, Slot
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen, QPixmap
+from PySide6.QtWidgets import (QDockWidget, QHBoxLayout, QLabel, QMainWindow,
                                QToolButton, QWidget)
 
 from utils.settings import get_settings
 
 MINIMIZED_DOCKS_SETTINGS_KEY = 'minimized_docks'
-# `QWIDGETSIZE_MAX`, the default maximum size of a widget.
-MAXIMUM_WIDGET_SIZE = 16777215
+ICON_SIZE = 14
+# Panes can be moved and closed, but not floated.
+DOCK_FEATURES = (QDockWidget.DockWidgetFeature.DockWidgetClosable
+                 | QDockWidget.DockWidgetFeature.DockWidgetMovable)
+BUTTON_STYLE_SHEET = '''
+QToolButton {
+    border: none;
+    border-radius: 3px;
+    padding: 2px;
+}
+QToolButton:hover {
+    background-color: rgba(128, 128, 128, 90);
+}
+QToolButton:pressed {
+    background-color: rgba(128, 128, 128, 150);
+}
+'''
+
+
+class TitleBarIcon(str, Enum):
+    MINIMIZE = 'minimize'
+    RESTORE = 'restore'
+    CLOSE = 'close'
 
 
 def get_minimized_dock_names() -> set[str]:
@@ -35,70 +62,107 @@ def save_minimized_dock_name(dock_name: str, is_minimized: bool):
     get_settings().setValue(MINIMIZED_DOCKS_SETTINGS_KEY, sorted(dock_names))
 
 
+def create_title_bar_icon(icon: TitleBarIcon, color: QColor,
+                          device_pixel_ratio: float) -> QIcon:
+    """
+    Draw a title bar icon in the given color, so that it is visible with both
+    light and dark themes (the style's standard icons can be almost the color
+    of the background).
+    """
+    pixmap = QPixmap(QSize(ICON_SIZE, ICON_SIZE) * device_pixel_ratio)
+    pixmap.setDevicePixelRatio(device_pixel_ratio)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(color, 1.6)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+    low, high = 2.5, ICON_SIZE - 2.5
+    if icon == TitleBarIcon.MINIMIZE:
+        painter.drawLine(QPointF(low, high - 1), QPointF(high, high - 1))
+    elif icon == TitleBarIcon.RESTORE:
+        painter.drawRect(QRectF(low, low, high - low, high - low))
+    elif icon == TitleBarIcon.CLOSE:
+        painter.drawLine(QPointF(low, low), QPointF(high, high))
+        painter.drawLine(QPointF(low, high), QPointF(high, low))
+    painter.end()
+    return QIcon(pixmap)
+
+
 class DockTitleBar(QWidget):
     def __init__(self, dock_widget: QDockWidget):
         super().__init__(dock_widget)
         self.dock_widget = dock_widget
         self.is_minimized = False
+        # The height of the pane before it was minimized, to restore it.
+        self.restore_height: int | None = None
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 2, 2, 2)
-        layout.setSpacing(0)
+        layout.setSpacing(2)
         self.title_label = QLabel(dock_widget.windowTitle())
         layout.addWidget(self.title_label, stretch=1)
-        self.minimize_button = self.create_button(
-            QStyle.StandardPixmap.SP_TitleBarMinButton, 'Minimize')
-        self.float_button = self.create_button(
-            QStyle.StandardPixmap.SP_TitleBarNormalButton, 'Float')
-        self.close_button = self.create_button(
-            QStyle.StandardPixmap.SP_TitleBarCloseButton, 'Close')
-        for button in (self.minimize_button, self.float_button,
-                       self.close_button):
-            layout.addWidget(button)
+        self.minimize_button = self.create_button('Minimize')
+        self.close_button = self.create_button('Close')
+        layout.addWidget(self.minimize_button)
+        layout.addWidget(self.close_button)
+        self.update_icons()
 
         self.minimize_button.clicked.connect(self.toggle_minimized)
-        self.float_button.clicked.connect(
-            lambda: dock_widget.setFloating(not dock_widget.isFloating()))
         self.close_button.clicked.connect(dock_widget.close)
         dock_widget.windowTitleChanged.connect(self.title_label.setText)
-        dock_widget.featuresChanged.connect(self.update_buttons)
-        self.update_buttons()
 
-    def create_button(self, standard_pixmap: QStyle.StandardPixmap,
-                      tool_tip: str) -> QToolButton:
+    def create_button(self, tool_tip: str) -> QToolButton:
         button = QToolButton(self)
-        button.setIcon(self.style().standardIcon(standard_pixmap))
-        button.setIconSize(QSize(12, 12))
+        button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
         button.setAutoRaise(True)
         button.setToolTip(tool_tip)
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.setStyleSheet(BUTTON_STYLE_SHEET)
         return button
 
-    @Slot()
-    def update_buttons(self):
-        features = self.dock_widget.features()
-        self.float_button.setVisible(
-            bool(features & QDockWidget.DockWidgetFeature.DockWidgetFloatable))
-        self.close_button.setVisible(
-            bool(features & QDockWidget.DockWidgetFeature.DockWidgetClosable))
+    def update_icons(self):
+        color = self.palette().color(QPalette.ColorRole.WindowText)
+        ratio = self.devicePixelRatioF()
+        minimize_icon = (TitleBarIcon.RESTORE if self.is_minimized
+                         else TitleBarIcon.MINIMIZE)
+        self.minimize_button.setIcon(
+            create_title_bar_icon(minimize_icon, color, ratio))
+        self.close_button.setIcon(
+            create_title_bar_icon(TitleBarIcon.CLOSE, color, ratio))
+
+    def changeEvent(self, event: QEvent):
+        super().changeEvent(event)
+        # Redraw the icons in the new text color when the theme changes.
+        if event.type() == QEvent.Type.PaletteChange:
+            self.update_icons()
+
+    def resize_dock_height(self, height: int):
+        main_window = self.dock_widget.parentWidget()
+        if isinstance(main_window, QMainWindow):
+            main_window.resizeDocks([self.dock_widget], [height],
+                                    Qt.Orientation.Vertical)
 
     def set_minimized(self, is_minimized: bool):
+        if is_minimized and not self.is_minimized:
+            self.restore_height = self.dock_widget.height()
         self.is_minimized = is_minimized
         contents = self.dock_widget.widget()
         if contents is not None:
             contents.setVisible(not is_minimized)
         if is_minimized:
-            # Keep only the title bar, so that the other panes get the space.
-            self.dock_widget.setMaximumHeight(self.sizeHint().height())
-            # A different icon from the float button, which uses the
-            # "normal" icon.
-            icon = QStyle.StandardPixmap.SP_TitleBarUnshadeButton
+            # Shrink the pane to its title bar so that the other panes get the
+            # space, after the layout has processed the hidden contents.
+            QTimer.singleShot(0, lambda: self.resize_dock_height(
+                self.dock_widget.minimumSizeHint().height()))
             tool_tip = 'Restore'
         else:
-            self.dock_widget.setMaximumHeight(MAXIMUM_WIDGET_SIZE)
-            icon = QStyle.StandardPixmap.SP_TitleBarMinButton
+            if self.restore_height:
+                restore_height = self.restore_height
+                QTimer.singleShot(
+                    0, lambda: self.resize_dock_height(restore_height))
             tool_tip = 'Minimize'
-        self.minimize_button.setIcon(self.style().standardIcon(icon))
         self.minimize_button.setToolTip(tool_tip)
+        self.update_icons()
         save_minimized_dock_name(self.dock_widget.objectName(), is_minimized)
 
     @Slot()
@@ -107,7 +171,11 @@ class DockTitleBar(QWidget):
 
 
 def install_dock_title_bar(dock_widget: QDockWidget) -> DockTitleBar:
-    """Replace the title bar of a dock widget and restore its minimized state."""
+    """
+    Replace the title bar of a dock widget, disable floating and restore its
+    minimized state.
+    """
+    dock_widget.setFeatures(DOCK_FEATURES)
     title_bar = DockTitleBar(dock_widget)
     dock_widget.setTitleBarWidget(title_bar)
     if dock_widget.objectName() in get_minimized_dock_names():

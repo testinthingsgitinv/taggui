@@ -95,11 +95,11 @@ class MainWindow(QMainWindow):
                            self.auto_captioner)
         self.tabifyDockWidget(self.all_tags_editor, self.auto_captioner)
         self.all_tags_editor.raise_()
-        # Title bars with a minimize button next to the float and close
-        # buttons.
-        for dock_widget in (self.image_list, self.image_tags_editor,
-                            self.image_caption_editor, self.all_tags_editor,
-                            self.auto_captioner):
+        # Title bars with minimize and close buttons. Panes cannot float.
+        self.dock_widgets = (self.image_list, self.image_tags_editor,
+                             self.image_caption_editor, self.all_tags_editor,
+                             self.auto_captioner)
+        for dock_widget in self.dock_widgets:
             install_dock_title_bar(dock_widget)
         # Set default widths for the dock widgets.
         # Temporarily set a size for the window so that the dock widgets can be
@@ -648,6 +648,11 @@ class MainWindow(QMainWindow):
         else:
             self.showMaximized()
         self.restoreState(self.settings.value('window_state', type=bytes))
+        # A pane saved as a floating window goes back into the main window,
+        # since floating is disabled.
+        for dock_widget in self.dock_widgets:
+            if dock_widget.isFloating():
+                dock_widget.setFloating(False)
         # Get the last index of the last selected image.
         if self.settings.contains('image_index'):
             image_index = self.settings.value('image_index', type=int)
