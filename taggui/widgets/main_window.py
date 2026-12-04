@@ -17,6 +17,7 @@ from models.image_tag_list_model import ImageTagListModel
 from models.proxy_image_list_model import ProxyImageListModel
 from models.tag_counter_model import TagCounterModel
 from utils.big_widgets import BigPushButton
+from utils.dock_title_bar import install_dock_title_bar
 from utils.image import Image
 from utils.key_press_forwarder import KeyPressForwarder
 from utils.settings import DEFAULT_SETTINGS, get_settings, get_tag_separator
@@ -94,6 +95,12 @@ class MainWindow(QMainWindow):
                            self.auto_captioner)
         self.tabifyDockWidget(self.all_tags_editor, self.auto_captioner)
         self.all_tags_editor.raise_()
+        # Title bars with a minimize button next to the float and close
+        # buttons.
+        for dock_widget in (self.image_list, self.image_tags_editor,
+                            self.image_caption_editor, self.all_tags_editor,
+                            self.auto_captioner):
+            install_dock_title_bar(dock_widget)
         # Set default widths for the dock widgets.
         # Temporarily set a size for the window so that the dock widgets can be
         # expanded to their default widths. If the window geometry was
