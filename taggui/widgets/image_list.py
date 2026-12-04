@@ -20,6 +20,7 @@ from models.proxy_image_list_model import ProxyImageListModel
 from utils.image import Image
 from utils.settings import get_settings
 from utils.settings_widgets import SettingsComboBox
+from utils.shortcuts import get_shortcut_manager
 from utils.utils import get_confirmation_dialog_reply, pluralize
 
 
@@ -111,45 +112,54 @@ class ImageListView(QListView):
         # the image will be scaled down to fit.
         self.setIconSize(QSize(image_width, image_width * 3))
 
+        shortcut_manager = get_shortcut_manager()
         invert_selection_action = self.addAction('Invert Selection')
-        invert_selection_action.setShortcut('Ctrl+I')
+        shortcut_manager.register('invert_selection', invert_selection_action)
         invert_selection_action.triggered.connect(self.invert_selection)
         copy_tags_action = self.addAction('Copy Tags')
-        copy_tags_action.setShortcut('Ctrl+C')
+        shortcut_manager.register('copy_tags', copy_tags_action)
         copy_tags_action.triggered.connect(
             self.copy_selected_image_tags)
         paste_tags_action = self.addAction('Paste Tags')
-        paste_tags_action.setShortcut('Ctrl+V')
+        shortcut_manager.register('paste_tags', paste_tags_action)
         paste_tags_action.triggered.connect(
             self.paste_tags)
         self.copy_file_names_action = self.addAction('Copy File Name')
-        self.copy_file_names_action.setShortcut('Ctrl+Alt+C')
+        shortcut_manager.register('copy_file_names',
+                                  self.copy_file_names_action)
         self.copy_file_names_action.triggered.connect(
             self.copy_selected_image_file_names)
         self.copy_paths_action = self.addAction('Copy Path')
-        self.copy_paths_action.setShortcut('Ctrl+Shift+C')
+        shortcut_manager.register('copy_paths', self.copy_paths_action)
         self.copy_paths_action.triggered.connect(
             self.copy_selected_image_paths)
         self.move_images_action = self.addAction('Move Images to...')
-        self.move_images_action.setShortcut('Ctrl+M')
+        shortcut_manager.register('move_images', self.move_images_action)
         self.move_images_action.triggered.connect(
             self.move_selected_images)
         self.copy_images_action = self.addAction('Copy Images to...')
-        self.copy_images_action.setShortcut('Ctrl+Shift+M')
+        shortcut_manager.register('copy_images', self.copy_images_action)
         self.copy_images_action.triggered.connect(
             self.copy_selected_images)
         self.delete_images_action = self.addAction('Delete Images')
-        # Setting the shortcut to `Del` creates a conflict with tag deletion.
-        self.delete_images_action.setShortcut('Ctrl+Del')
+        shortcut_manager.register('delete_images', self.delete_images_action)
         self.delete_images_action.triggered.connect(
             self.delete_selected_images)
         self.open_image_action = self.addAction('Open Image in Default App')
-        self.open_image_action.setShortcut('Ctrl+O')
+        shortcut_manager.register('open_image', self.open_image_action)
         self.open_image_action.triggered.connect(self.open_image)
 
         self.context_menu = QMenu(self)
-        self.context_menu.addAction('Select All Images', self.selectAll,
-                                    shortcut='Ctrl+A')
+        select_all_images_action = self.context_menu.addAction(
+            'Select All Images', self.selectAll)
+        # Also add the action to the view so that a custom shortcut works
+        # outside of the context menu. Limit it to the view so that `Ctrl+A`
+        # still selects all the items of other lists (e.g., the image tags).
+        select_all_images_action.setShortcutContext(
+            Qt.ShortcutContext.WidgetShortcut)
+        self.addAction(select_all_images_action)
+        shortcut_manager.register('select_all_images',
+                                  select_all_images_action)
         self.context_menu.addAction(invert_selection_action)
         self.context_menu.addSeparator()
         self.context_menu.addAction(copy_tags_action)

@@ -1,7 +1,9 @@
 from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QDialog, QFileDialog, QGridLayout, QLabel,
-                               QLineEdit, QPushButton, QVBoxLayout)
+                               QLineEdit, QPushButton, QTabWidget,
+                               QVBoxLayout, QWidget)
 
+from dialogs.shortcuts_settings_tab import ShortcutsSettingsTab
 from utils.settings import DEFAULT_SETTINGS, get_settings
 from utils.settings_widgets import (SettingsBigCheckBox, SettingsLineEdit,
                                     SettingsSpinBox)
@@ -97,11 +99,15 @@ class SettingsDialog(QDialog):
                               Qt.AlignmentFlag.AlignLeft)
         grid_layout.addWidget(models_directory_button, 7, 1,
                               Qt.AlignmentFlag.AlignLeft)
-        layout.addLayout(grid_layout)
-
-        # Prevent the grid layout from moving to the center when the warning
-        # label is hidden.
-        layout.addStretch()
+        general_tab = QWidget()
+        general_tab_layout = QVBoxLayout(general_tab)
+        general_tab_layout.addLayout(grid_layout)
+        # Keep the grid layout at the top of the tab.
+        general_tab_layout.addStretch()
+        tab_widget = QTabWidget()
+        tab_widget.addTab(general_tab, 'General')
+        tab_widget.addTab(ShortcutsSettingsTab(), 'Shortcuts')
+        layout.addWidget(tab_widget)
         self.restart_warning = ('Restart the application to apply the new '
                                 'settings.')
         self.warning_label = QLabel(self.restart_warning)
