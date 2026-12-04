@@ -70,6 +70,11 @@ class MainWindow(QMainWindow):
         self.directory_sync_timer.setSingleShot(True)
         self.directory_sync_timer.setInterval(DIRECTORY_SYNC_DELAY_MILLISECONDS)
         self.directory_sync_timer.timeout.connect(self.sync_directory)
+        # The directory watcher may not report files that are only modified
+        # (e.g., an image cropped and saved in an image editor), so also sync
+        # when TagGUI becomes active again.
+        self.app.applicationStateChanged.connect(
+            self.sync_directory_when_activated)
         self.image_tag_list_model = ImageTagListModel()
 
         self.setWindowIcon(QIcon(QPixmap(get_resource_path(ICON_PATH))))
@@ -279,6 +284,11 @@ class MainWindow(QMainWindow):
     def schedule_directory_sync(self):
         self.directory_sync_timer.start()
 
+    @Slot(Qt.ApplicationState)
+    def sync_directory_when_activated(self, state: Qt.ApplicationState):
+        if state == Qt.ApplicationState.ApplicationActive:
+            self.directory_sync_timer.start()
+
     @Slot()
     def sync_directory(self):
         """
@@ -296,7 +306,7 @@ class MainWindow(QMainWindow):
         # removed.
         self.image_caption_editor.save_caption()
         try:
-            added_paths, removed_paths = (
+            added_paths, removed_paths, modified_paths = (
                 self.image_list_model.sync_with_directory(self.directory_path))
         except OSError as exception:
             # For example, the directory is being moved or deleted.
@@ -305,12 +315,24 @@ class MainWindow(QMainWindow):
             return
         # New subdirectories also have to be watched.
         self.watch_directory()
-        if not added_paths and not removed_paths:
+        if modified_paths:
+            # Lay out the list again for the new thumbnail sizes.
+            self.image_list.list_view.doItemsLayout()
+            # Reload the displayed image if it was changed (e.g., cropped).
+            current_index = self.image_list.list_view.currentIndex()
+            if current_index.isValid():
+                current_image: Image = self.proxy_image_list_model.data(
+                    current_index, Qt.ItemDataRole.UserRole)
+                if current_image.path in modified_paths:
+                    self.image_viewer.load_image(current_index)
+        if not added_paths and not removed_paths and not modified_paths:
             return
         print(f'Directory changed: {len(added_paths)} '
               f'{pluralize("image", len(added_paths))} added, '
               f'{len(removed_paths)} '
-              f'{pluralize("image", len(removed_paths))} removed.')
+              f'{pluralize("image", len(removed_paths))} removed, '
+              f'{len(modified_paths)} '
+              f'{pluralize("image", len(modified_paths))} modified.')
         # Select an image if the list had none selected.
         if (not self.image_list.list_view.currentIndex().isValid()
                 and self.proxy_image_list_model.rowCount() > 0):

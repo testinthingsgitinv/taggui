@@ -21,6 +21,18 @@ def is_nl_caption_file(path: Path) -> bool:
     return path.name.lower().endswith(NL_CAPTION_FILE_SUFFIX)
 
 
+def get_file_signature(path: Path) -> tuple[int, int] | None:
+    """
+    The modification time and size of a file, to detect when it is changed
+    outside TagGUI (e.g., cropped in an image editor).
+    """
+    try:
+        stat_result = path.stat()
+    except OSError:
+        return None
+    return stat_result.st_mtime_ns, stat_result.st_size
+
+
 @dataclass
 class Image:
     path: Path
@@ -29,6 +41,8 @@ class Image:
     # Natural language caption, separate from the tags.
     nl_caption: str = ''
     thumbnail: QIcon | None = None
+    # The modification time and size of the image file when it was loaded.
+    file_signature: tuple[int, int] | None = None
 
     def get_sidecar_file_paths(self) -> list[Path]:
         """The existing text files that belong to the image."""

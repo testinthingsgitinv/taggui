@@ -14,8 +14,8 @@ from PySide6.QtCore import (QAbstractListModel, QModelIndex, QSize, Qt, Signal,
 from PySide6.QtGui import QIcon, QImageReader, QPixmap
 from PySide6.QtWidgets import QMessageBox
 
-from utils.image import (Image, get_nl_caption_file_path, get_tags_file_path,
-                         is_nl_caption_file)
+from utils.image import (Image, get_file_signature, get_nl_caption_file_path,
+                         get_tags_file_path, is_nl_caption_file)
 from utils.settings import DEFAULT_SETTINGS, get_settings
 from utils.utils import get_confirmation_dialog_reply, pluralize
 
@@ -123,9 +123,9 @@ class ImageListModel(QAbstractListModel):
         return {path for path in file_paths
                 if path.suffix.lower() in image_suffixes}
 
-    def create_image(self, image_path: Path, has_tags_file: bool,
-                     has_nl_caption_file: bool) -> Image:
-        """Read the dimensions, tags and caption of an image."""
+    @staticmethod
+    def read_image_dimensions(image_path: Path) -> tuple[int, int] | None:
+        """The dimensions of an image, rotated by its Exif orientation."""
         try:
             dimensions = imagesize.get(image_path)
             # Check the Exif orientation tag and rotate the dimensions if
@@ -148,6 +148,13 @@ class ImageListModel(QAbstractListModel):
             print(f'Failed to get dimensions for {image_path}: '
                   f'{exception}', file=sys.stderr)
             dimensions = None
+        return dimensions
+
+    def create_image(self, image_path: Path, has_tags_file: bool,
+                     has_nl_caption_file: bool) -> Image:
+        """Read the dimensions, tags and caption of an image."""
+        file_signature = get_file_signature(image_path)
+        dimensions = self.read_image_dimensions(image_path)
         tags = []
         if has_tags_file:
             # `errors='replace'` inserts a replacement marker such as '?'
@@ -162,7 +169,8 @@ class ImageListModel(QAbstractListModel):
         if has_nl_caption_file:
             nl_caption = get_nl_caption_file_path(image_path).read_text(
                 encoding='utf-8', errors='replace').strip()
-        return Image(image_path, dimensions, tags, nl_caption)
+        return Image(image_path, dimensions, tags, nl_caption,
+                     file_signature=file_signature)
 
     def load_directory(self, directory_path: Path):
         self.images.clear()
@@ -193,20 +201,22 @@ class ImageListModel(QAbstractListModel):
         return list(self.undo_stack) + self.redo_stack
 
     def sync_with_directory(self, directory_path: Path
-                            ) -> tuple[list[Path], list[Path]]:
+                            ) -> tuple[list[Path], list[Path], list[Path]]:
         """
-        Add the images that appeared in the directory and remove the ones that
-        disappeared, keeping the other images, the selection and the undo
-        history. Return the added and the removed image paths.
+        Add the images that appeared in the directory, remove the ones that
+        disappeared and refresh the ones whose files changed (e.g., cropped),
+        keeping the other images, the selection and the undo history. Return
+        the added, the removed and the modified image paths.
         """
         if not directory_path.is_dir():
-            return [], []
+            return [], [], []
         image_paths = self.get_image_paths(get_file_paths(directory_path))
         loaded_paths = {image.path for image in self.images}
         removed_rows = [row for row, image in enumerate(self.images)
                         if image.path not in image_paths]
         removed_paths = [self.images[row].path for row in removed_rows]
         added_paths = sorted(image_paths - loaded_paths)
+        modified_paths = self.refresh_modified_images(image_paths)
         history_items = self.get_history_items()
         # Remove from the end so that the rows of the others do not change.
         for row in reversed(removed_rows):
@@ -234,7 +244,28 @@ class ImageListModel(QAbstractListModel):
                 if history_item.nl_captions is not None:
                     history_item.nl_captions.insert(row, image.nl_caption)
             self.endInsertRows()
-        return added_paths, removed_paths
+        return added_paths, removed_paths, modified_paths
+
+    def refresh_modified_images(self, image_paths: set[Path]) -> list[Path]:
+        """
+        Reload the dimensions and thumbnail of the images whose files changed
+        on disk. The tags and caption are not changed.
+        """
+        modified_paths = []
+        for row, image in enumerate(self.images):
+            if image.path not in image_paths:
+                continue
+            file_signature = get_file_signature(image.path)
+            if file_signature is None or file_signature == image.file_signature:
+                continue
+            image.file_signature = file_signature
+            image.dimensions = self.read_image_dimensions(image.path)
+            # The thumbnail is generated again when the list needs it.
+            image.thumbnail = None
+            modified_paths.append(image.path)
+            index = self.index(row)
+            self.dataChanged.emit(index, index)
+        return modified_paths
 
     def add_to_undo_stack(self, action_name: str,
                           should_ask_for_confirmation: bool):
