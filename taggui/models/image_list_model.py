@@ -1,3 +1,4 @@
+import bisect
 import random
 import re
 import sys
@@ -106,12 +107,9 @@ class ImageListModel(QAbstractListModel):
             return QSize(self.image_list_image_width,
                          int(self.image_list_image_width * height / width))
 
-    def load_directory(self, directory_path: Path):
-        self.images.clear()
-        self.undo_stack.clear()
-        self.redo_stack.clear()
-        self.update_undo_and_redo_actions_requested.emit()
-        file_paths = get_file_paths(directory_path)
+    @staticmethod
+    def get_image_paths(file_paths: set[Path]) -> set[Path]:
+        """The paths of the files that have one of the image list formats."""
         settings = get_settings()
         image_suffixes_string = settings.value(
             'image_list_file_formats',
@@ -122,8 +120,57 @@ class ImageListModel(QAbstractListModel):
             if not suffix.startswith('.'):
                 suffix = '.' + suffix
             image_suffixes.append(suffix)
-        image_paths = {path for path in file_paths
-                       if path.suffix.lower() in image_suffixes}
+        return {path for path in file_paths
+                if path.suffix.lower() in image_suffixes}
+
+    def create_image(self, image_path: Path, has_tags_file: bool,
+                     has_nl_caption_file: bool) -> Image:
+        """Read the dimensions, tags and caption of an image."""
+        try:
+            dimensions = imagesize.get(image_path)
+            # Check the Exif orientation tag and rotate the dimensions if
+            # necessary.
+            with open(image_path, 'rb') as image_file:
+                try:
+                    exif_tags = exifread.process_file(
+                        image_file, details=False,
+                        stop_tag='Image Orientation')
+                    if 'Image Orientation' in exif_tags:
+                        orientations = (exif_tags['Image Orientation']
+                                        .values)
+                        if any(value in orientations
+                               for value in (5, 6, 7, 8)):
+                            dimensions = (dimensions[1], dimensions[0])
+                except Exception as exception:
+                    print(f'Failed to get Exif tags for {image_path}: '
+                          f'{exception}', file=sys.stderr)
+        except (ValueError, OSError) as exception:
+            print(f'Failed to get dimensions for {image_path}: '
+                  f'{exception}', file=sys.stderr)
+            dimensions = None
+        tags = []
+        if has_tags_file:
+            # `errors='replace'` inserts a replacement marker such as '?'
+            # when there is malformed data.
+            caption = get_tags_file_path(image_path).read_text(
+                encoding='utf-8', errors='replace')
+            if caption:
+                tags = caption.split(self.tag_separator)
+                tags = [tag.strip() for tag in tags]
+                tags = [tag for tag in tags if tag]
+        nl_caption = ''
+        if has_nl_caption_file:
+            nl_caption = get_nl_caption_file_path(image_path).read_text(
+                encoding='utf-8', errors='replace').strip()
+        return Image(image_path, dimensions, tags, nl_caption)
+
+    def load_directory(self, directory_path: Path):
+        self.images.clear()
+        self.undo_stack.clear()
+        self.redo_stack.clear()
+        self.update_undo_and_redo_actions_requested.emit()
+        file_paths = get_file_paths(directory_path)
+        image_paths = self.get_image_paths(file_paths)
         # Comparing paths is slow on some systems, so convert the paths to
         # strings.
         text_file_path_strings = {str(path) for path in file_paths
@@ -132,48 +179,62 @@ class ImageListModel(QAbstractListModel):
         nl_caption_file_path_strings = {str(path) for path in file_paths
                                         if is_nl_caption_file(path)}
         for image_path in image_paths:
-            try:
-                dimensions = imagesize.get(image_path)
-                # Check the Exif orientation tag and rotate the dimensions if
-                # necessary.
-                with open(image_path, 'rb') as image_file:
-                    try:
-                        exif_tags = exifread.process_file(
-                            image_file, details=False,
-                            stop_tag='Image Orientation')
-                        if 'Image Orientation' in exif_tags:
-                            orientations = (exif_tags['Image Orientation']
-                                            .values)
-                            if any(value in orientations
-                                   for value in (5, 6, 7, 8)):
-                                dimensions = (dimensions[1], dimensions[0])
-                    except Exception as exception:
-                        print(f'Failed to get Exif tags for {image_path}: '
-                              f'{exception}', file=sys.stderr)
-            except (ValueError, OSError) as exception:
-                print(f'Failed to get dimensions for {image_path}: '
-                      f'{exception}', file=sys.stderr)
-                dimensions = None
-            tags = []
-            text_file_path = get_tags_file_path(image_path)
-            if str(text_file_path) in text_file_path_strings:
-                # `errors='replace'` inserts a replacement marker such as '?'
-                # when there is malformed data.
-                caption = text_file_path.read_text(encoding='utf-8',
-                                                   errors='replace')
-                if caption:
-                    tags = caption.split(self.tag_separator)
-                    tags = [tag.strip() for tag in tags]
-                    tags = [tag for tag in tags if tag]
-            nl_caption = ''
-            nl_caption_file_path = get_nl_caption_file_path(image_path)
-            if str(nl_caption_file_path) in nl_caption_file_path_strings:
-                nl_caption = nl_caption_file_path.read_text(
-                    encoding='utf-8', errors='replace').strip()
-            image = Image(image_path, dimensions, tags, nl_caption)
+            image = self.create_image(
+                image_path,
+                has_tags_file=(str(get_tags_file_path(image_path))
+                               in text_file_path_strings),
+                has_nl_caption_file=(str(get_nl_caption_file_path(image_path))
+                                     in nl_caption_file_path_strings))
             self.images.append(image)
         self.images.sort(key=lambda image_: image_.path)
         self.modelReset.emit()
+
+    def get_history_items(self) -> list[HistoryItem]:
+        return list(self.undo_stack) + self.redo_stack
+
+    def sync_with_directory(self, directory_path: Path
+                            ) -> tuple[list[Path], list[Path]]:
+        """
+        Add the images that appeared in the directory and remove the ones that
+        disappeared, keeping the other images, the selection and the undo
+        history. Return the added and the removed image paths.
+        """
+        if not directory_path.is_dir():
+            return [], []
+        image_paths = self.get_image_paths(get_file_paths(directory_path))
+        loaded_paths = {image.path for image in self.images}
+        removed_rows = [row for row, image in enumerate(self.images)
+                        if image.path not in image_paths]
+        removed_paths = [self.images[row].path for row in removed_rows]
+        added_paths = sorted(image_paths - loaded_paths)
+        history_items = self.get_history_items()
+        # Remove from the end so that the rows of the others do not change.
+        for row in reversed(removed_rows):
+            self.beginRemoveRows(QModelIndex(), row, row)
+            del self.images[row]
+            for history_item in history_items:
+                del history_item.tags[row]
+                if history_item.nl_captions is not None:
+                    del history_item.nl_captions[row]
+            self.endRemoveRows()
+        for image_path in added_paths:
+            image = self.create_image(
+                image_path,
+                has_tags_file=get_tags_file_path(image_path).is_file(),
+                has_nl_caption_file=get_nl_caption_file_path(
+                    image_path).is_file())
+            row = bisect.bisect(self.images, image.path,
+                                key=lambda image_: image_.path)
+            self.beginInsertRows(QModelIndex(), row, row)
+            self.images.insert(row, image)
+            # The undo history keeps the current text of the new image, so
+            # undoing an earlier action does not change it.
+            for history_item in history_items:
+                history_item.tags.insert(row, image.tags.copy())
+                if history_item.nl_captions is not None:
+                    history_item.nl_captions.insert(row, image.nl_caption)
+            self.endInsertRows()
+        return added_paths, removed_paths
 
     def add_to_undo_stack(self, action_name: str,
                           should_ask_for_confirmation: bool):

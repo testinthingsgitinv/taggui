@@ -60,6 +60,12 @@ files next to the image:
 
 Moving, copying and deleting images also moves, copies and deletes both files.
 
+The image list follows the loaded directory and its subdirectories: images
+added or deleted outside TagGUI (e.g., in the file explorer) appear in or
+disappear from the list automatically, without reloading the directory, so the
+selection, the filter and the undo history are kept. While auto-captioning is
+running, the update waits until it finishes.
+
 To convert captions that were previously generated into the tags, select the
 images and use `Edit` -> `Move Tags of Selected Images to Caption`.
 

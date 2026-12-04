@@ -1,6 +1,7 @@
 from pathlib import Path
 
-from PySide6.QtCore import QModelIndex, QUrl, Qt, Slot
+from PySide6.QtCore import (QFileSystemWatcher, QModelIndex, QTimer, QUrl, Qt,
+                            Slot)
 from PySide6.QtGui import (QAction, QCloseEvent, QDesktopServices, QIcon,
                            QPixmap, QShortcut)
 from PySide6.QtWidgets import (QApplication, QFileDialog, QMainWindow,
@@ -34,6 +35,7 @@ from widgets.image_viewer import ImageViewer
 ICON_PATH = Path('images/icon.ico')
 GITHUB_REPOSITORY_URL = 'https://github.com/jhc13/taggui'
 TOKENIZER_DIRECTORY_PATH = Path('clip-vit-base-patch32')
+DIRECTORY_SYNC_DELAY_MILLISECONDS = 700
 
 
 class MainWindow(QMainWindow):
@@ -57,6 +59,17 @@ class MainWindow(QMainWindow):
         self.image_list_model.proxy_image_list_model = (
             self.proxy_image_list_model)
         self.tag_counter_model = TagCounterModel()
+        # Watches the loaded directory and its subdirectories, so that images
+        # added or deleted outside TagGUI appear in or disappear from the list.
+        self.directory_watcher = QFileSystemWatcher(self)
+        self.directory_watcher.directoryChanged.connect(
+            self.schedule_directory_sync)
+        # Waits for a burst of file system changes (e.g., copying many images)
+        # to end before syncing once.
+        self.directory_sync_timer = QTimer(self)
+        self.directory_sync_timer.setSingleShot(True)
+        self.directory_sync_timer.setInterval(DIRECTORY_SYNC_DELAY_MILLISECONDS)
+        self.directory_sync_timer.timeout.connect(self.sync_directory)
         self.image_tag_list_model = ImageTagListModel()
 
         self.setWindowIcon(QIcon(QPixmap(get_resource_path(ICON_PATH))))
@@ -231,6 +244,7 @@ class MainWindow(QMainWindow):
             self.settings.setValue('directory_path', str(self.directory_path))
         self.setWindowTitle(path.name)
         self.image_list_model.load_directory(path)
+        self.watch_directory()
         self.image_list.filter_line_edit.clear()
         self.all_tags_editor.filter_line_edit.clear()
         # Clear the current index first to make sure that the `currentChanged`
@@ -243,6 +257,65 @@ class MainWindow(QMainWindow):
         self.export_dataset_action.setDisabled(False)
         self.image_tags_editor.tag_input_box.setDisabled(False)
         self.auto_captioner.start_cancel_button.setDisabled(False)
+
+    def watch_directory(self):
+        """Watch the loaded directory and all of its subdirectories."""
+        watched_paths = self.directory_watcher.directories()
+        if watched_paths:
+            self.directory_watcher.removePaths(watched_paths)
+        if self.directory_path is None or not self.directory_path.is_dir():
+            return
+        directory_paths = [str(self.directory_path)]
+        try:
+            directory_paths.extend(str(path) for path
+                                   in self.directory_path.rglob('*')
+                                   if path.is_dir())
+        except OSError as exception:
+            print(f'Failed to list the subdirectories of '
+                  f'{self.directory_path}: {exception}')
+        self.directory_watcher.addPaths(directory_paths)
+
+    @Slot()
+    def schedule_directory_sync(self):
+        self.directory_sync_timer.start()
+
+    @Slot()
+    def sync_directory(self):
+        """
+        Add the images that were added to the directory and remove the ones
+        that were deleted, without reloading the whole directory.
+        """
+        if self.directory_path is None:
+            return
+        # Auto-captioning refers to the images by their position in the list,
+        # so wait until it finishes.
+        if self.auto_captioner.is_captioning:
+            self.directory_sync_timer.start()
+            return
+        # A caption being edited is saved first, in case its image was
+        # removed.
+        self.image_caption_editor.save_caption()
+        try:
+            added_paths, removed_paths = (
+                self.image_list_model.sync_with_directory(self.directory_path))
+        except OSError as exception:
+            # For example, the directory is being moved or deleted.
+            print(f'Failed to sync the directory {self.directory_path}: '
+                  f'{exception}')
+            return
+        # New subdirectories also have to be watched.
+        self.watch_directory()
+        if not added_paths and not removed_paths:
+            return
+        print(f'Directory changed: {len(added_paths)} '
+              f'{pluralize("image", len(added_paths))} added, '
+              f'{len(removed_paths)} '
+              f'{pluralize("image", len(removed_paths))} removed.')
+        # Select an image if the list had none selected.
+        if (not self.image_list.list_view.currentIndex().isValid()
+                and self.proxy_image_list_model.rowCount() > 0):
+            self.image_list.list_view.setCurrentIndex(
+                self.proxy_image_list_model.index(0, 0))
 
     @Slot()
     def select_and_load_directory(self):
@@ -538,6 +611,13 @@ class MainWindow(QMainWindow):
         self.image_list_model.modelReset.connect(
             lambda: self.tag_counter_model.count_tags(
                 self.image_list_model.images))
+        # Images added or removed when the directory changes on disk.
+        self.image_list_model.rowsInserted.connect(
+            lambda: self.tag_counter_model.count_tags(
+                self.image_list_model.images))
+        self.image_list_model.rowsRemoved.connect(
+            lambda: self.tag_counter_model.count_tags(
+                self.image_list_model.images))
         self.image_list_model.dataChanged.connect(
             lambda: self.tag_counter_model.count_tags(
                 self.image_list_model.images))
@@ -566,6 +646,9 @@ class MainWindow(QMainWindow):
     @Slot()
     def update_image_tags(self):
         image_index = self.image_tags_editor.image_index
+        if not image_index.isValid():
+            # The image was removed from the directory.
+            return
         image: Image = self.image_list_model.data(image_index,
                                                   Qt.ItemDataRole.UserRole)
         old_tags = image.tags

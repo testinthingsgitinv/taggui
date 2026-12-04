@@ -1,5 +1,6 @@
-from PySide6.QtCore import (QItemSelectionModel, QModelIndex, QStringListModel,
-                            QTimer, Qt, Signal, Slot)
+from PySide6.QtCore import (QItemSelectionModel, QModelIndex,
+                            QPersistentModelIndex, QStringListModel, QTimer, Qt,
+                            Signal, Slot)
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (QAbstractItemView, QCompleter, QDockWidget,
                                QLabel, QLineEdit, QListView, QMessageBox,
@@ -143,7 +144,10 @@ class ImageTagsEditor(QDockWidget):
         self.image_tag_list_model = image_tag_list_model
         self.tokenizer = tokenizer
         self.tag_separator = tag_separator
-        self.image_index = None
+        # A persistent index, so that it keeps pointing to the same image when
+        # images are added to or removed from the list (e.g., when the
+        # directory changes on disk).
+        self.persistent_image_index = QPersistentModelIndex()
 
         # Each `QDockWidget` needs a unique object name for saving its state.
         self.setObjectName('image_tags_editor')
@@ -201,10 +205,18 @@ class ImageTagsEditor(QDockWidget):
             return
         self.image_tags_list.select_tag(tag_count - 1)
 
+    @property
+    def image_index(self) -> QModelIndex:
+        """The source model index of the current image."""
+        source_model = self.proxy_image_list_model.sourceModel()
+        if not self.persistent_image_index.isValid():
+            return QModelIndex()
+        return source_model.index(self.persistent_image_index.row(), 0)
+
     @Slot()
     def load_image_tags(self, proxy_image_index: QModelIndex):
-        self.image_index = self.proxy_image_list_model.mapToSource(
-            proxy_image_index)
+        self.persistent_image_index = QPersistentModelIndex(
+            self.proxy_image_list_model.mapToSource(proxy_image_index))
         image: Image = self.proxy_image_list_model.data(
             proxy_image_index, Qt.ItemDataRole.UserRole)
         # If the string list already contains the image's tags, do not reload
@@ -227,8 +239,11 @@ class ImageTagsEditor(QDockWidget):
         Reload the tags for the current image if its index is in the range of
         changed indices.
         """
-        if (first_changed_index.row() <= self.image_index.row()
+        image_index = self.image_index
+        if not image_index.isValid():
+            return
+        if (first_changed_index.row() <= image_index.row()
                 <= last_changed_index.row()):
             proxy_image_index = self.proxy_image_list_model.mapFromSource(
-                self.image_index)
+                image_index)
             self.load_image_tags(proxy_image_index)
