@@ -13,7 +13,8 @@ from PySide6.QtCore import (QAbstractListModel, QModelIndex, QSize, Qt, Signal,
 from PySide6.QtGui import QIcon, QImageReader, QPixmap
 from PySide6.QtWidgets import QMessageBox
 
-from utils.image import Image
+from utils.image import (Image, get_nl_caption_file_path, get_tags_file_path,
+                         is_nl_caption_file)
 from utils.settings import DEFAULT_SETTINGS, get_settings
 from utils.utils import get_confirmation_dialog_reply, pluralize
 
@@ -39,6 +40,8 @@ class HistoryItem:
     action_name: str
     tags: list[list[str]]
     should_ask_for_confirmation: bool
+    # The natural language captions of the images, in the same order.
+    nl_captions: list[str] | None = None
 
 
 class Scope(str, Enum):
@@ -49,6 +52,9 @@ class Scope(str, Enum):
 
 class ImageListModel(QAbstractListModel):
     update_undo_and_redo_actions_requested = Signal()
+    # Emitted with the source index of an image whose natural language
+    # caption changed outside the caption editor (undo, auto-captioning...).
+    nl_caption_changed = Signal(QModelIndex)
 
     def __init__(self, image_list_image_width: int, tag_separator: str):
         super().__init__()
@@ -121,7 +127,10 @@ class ImageListModel(QAbstractListModel):
         # Comparing paths is slow on some systems, so convert the paths to
         # strings.
         text_file_path_strings = {str(path) for path in file_paths
-                                  if path.suffix == '.txt'}
+                                  if path.suffix == '.txt'
+                                  and not is_nl_caption_file(path)}
+        nl_caption_file_path_strings = {str(path) for path in file_paths
+                                        if is_nl_caption_file(path)}
         for image_path in image_paths:
             try:
                 dimensions = imagesize.get(image_path)
@@ -146,7 +155,7 @@ class ImageListModel(QAbstractListModel):
                       f'{exception}', file=sys.stderr)
                 dimensions = None
             tags = []
-            text_file_path = image_path.with_suffix('.txt')
+            text_file_path = get_tags_file_path(image_path)
             if str(text_file_path) in text_file_path_strings:
                 # `errors='replace'` inserts a replacement marker such as '?'
                 # when there is malformed data.
@@ -156,23 +165,33 @@ class ImageListModel(QAbstractListModel):
                     tags = caption.split(self.tag_separator)
                     tags = [tag.strip() for tag in tags]
                     tags = [tag for tag in tags if tag]
-            image = Image(image_path, dimensions, tags)
+            nl_caption = ''
+            nl_caption_file_path = get_nl_caption_file_path(image_path)
+            if str(nl_caption_file_path) in nl_caption_file_path_strings:
+                nl_caption = nl_caption_file_path.read_text(
+                    encoding='utf-8', errors='replace').strip()
+            image = Image(image_path, dimensions, tags, nl_caption)
             self.images.append(image)
         self.images.sort(key=lambda image_: image_.path)
         self.modelReset.emit()
 
     def add_to_undo_stack(self, action_name: str,
                           should_ask_for_confirmation: bool):
-        """Add the current state of the image tags to the undo stack."""
+        """
+        Add the current state of the image tags and natural language captions
+        to the undo stack.
+        """
         tags = [image.tags.copy() for image in self.images]
+        nl_captions = [image.nl_caption for image in self.images]
         self.undo_stack.append(HistoryItem(action_name, tags,
-                                           should_ask_for_confirmation))
+                                           should_ask_for_confirmation,
+                                           nl_captions))
         self.redo_stack.clear()
         self.update_undo_and_redo_actions_requested.emit()
 
     def write_image_tags_to_disk(self, image: Image):
         try:
-            image.path.with_suffix('.txt').write_text(
+            get_tags_file_path(image.path).write_text(
                 self.tag_separator.join(image.tags), encoding='utf-8',
                 errors='replace')
         except OSError:
@@ -180,6 +199,28 @@ class ImageListModel(QAbstractListModel):
             error_message_box.setWindowTitle('Error')
             error_message_box.setIcon(QMessageBox.Icon.Critical)
             error_message_box.setText(f'Failed to save tags for {image.path}.')
+            error_message_box.exec()
+
+    @staticmethod
+    def write_image_nl_caption_to_disk(image: Image):
+        """
+        Save the natural language caption of an image. An empty caption removes
+        the caption file instead of leaving an empty file.
+        """
+        nl_caption_file_path = get_nl_caption_file_path(image.path)
+        try:
+            if image.nl_caption:
+                nl_caption_file_path.write_text(image.nl_caption,
+                                                encoding='utf-8',
+                                                errors='replace')
+            elif nl_caption_file_path.exists():
+                nl_caption_file_path.unlink()
+        except OSError:
+            error_message_box = QMessageBox()
+            error_message_box.setWindowTitle('Error')
+            error_message_box.setIcon(QMessageBox.Icon.Critical)
+            error_message_box.setText(
+                f'Failed to save the caption for {image.path}.')
             error_message_box.exec()
 
     def restore_history_tags(self, is_undo: bool):
@@ -203,17 +244,27 @@ class ImageListModel(QAbstractListModel):
                 return
         source_stack.pop()
         tags = [image.tags for image in self.images]
+        nl_captions = [image.nl_caption for image in self.images]
         destination_stack.append(HistoryItem(
             history_item.action_name, tags,
-            history_item.should_ask_for_confirmation))
+            history_item.should_ask_for_confirmation, nl_captions))
+        history_nl_captions = history_item.nl_captions or nl_captions
         changed_image_indices = []
-        for image_index, (image, history_image_tags) in enumerate(
-                zip(self.images, history_item.tags)):
-            if image.tags == history_image_tags:
-                continue
-            changed_image_indices.append(image_index)
-            image.tags = history_image_tags
-            self.write_image_tags_to_disk(image)
+        for image_index, (image, history_image_tags,
+                          history_image_nl_caption) in enumerate(
+                zip(self.images, history_item.tags, history_nl_captions)):
+            is_changed = False
+            if image.tags != history_image_tags:
+                image.tags = history_image_tags
+                self.write_image_tags_to_disk(image)
+                is_changed = True
+            if image.nl_caption != history_image_nl_caption:
+                image.nl_caption = history_image_nl_caption
+                self.write_image_nl_caption_to_disk(image)
+                self.nl_caption_changed.emit(self.index(image_index))
+                is_changed = True
+            if is_changed:
+                changed_image_indices.append(image_index)
         if changed_image_indices:
             self.dataChanged.emit(self.index(changed_image_indices[0]),
                                   self.index(changed_image_indices[-1]))
@@ -463,6 +514,52 @@ class ImageListModel(QAbstractListModel):
         image.tags = tags
         self.dataChanged.emit(image_index, image_index)
         self.write_image_tags_to_disk(image)
+
+    def update_image_nl_caption(self, image_index: QModelIndex,
+                                nl_caption: str, notify: bool = True):
+        """
+        Set the natural language caption of an image and save it. `notify`
+        emits `nl_caption_changed`, so that the caption editor reloads it; the
+        editor itself saves with `notify=False`.
+        """
+        image: Image = self.data(image_index, Qt.ItemDataRole.UserRole)
+        nl_caption = nl_caption.strip()
+        if image.nl_caption == nl_caption:
+            return
+        image.nl_caption = nl_caption
+        self.write_image_nl_caption_to_disk(image)
+        self.dataChanged.emit(image_index, image_index)
+        if notify:
+            self.nl_caption_changed.emit(image_index)
+
+    def move_tags_to_nl_caption(self, image_indices: list[QModelIndex],
+                                overwrite: bool) -> int:
+        """
+        Move the text of the tags of the images to their natural language
+        captions and clear the tags. This converts captions that were saved as
+        tags (e.g., by a captioning model) into natural language captions.
+        Return the number of changed images.
+        """
+        image_indices = [index for index in image_indices
+                         if self.data(index, Qt.ItemDataRole.UserRole).tags]
+        if not image_indices:
+            return 0
+        self.add_to_undo_stack(action_name='Move Tags to Caption',
+                               should_ask_for_confirmation=True)
+        for image_index in image_indices:
+            image: Image = self.data(image_index, Qt.ItemDataRole.UserRole)
+            text = self.tag_separator.join(image.tags)
+            if image.nl_caption and not overwrite:
+                text = f'{image.nl_caption}\n{text}'
+            image.nl_caption = text.strip()
+            image.tags = []
+            self.write_image_tags_to_disk(image)
+            self.write_image_nl_caption_to_disk(image)
+            self.nl_caption_changed.emit(image_index)
+        min_image_index = min(image_indices, key=lambda index: index.row())
+        max_image_index = max(image_indices, key=lambda index: index.row())
+        self.dataChanged.emit(min_image_index, max_image_index)
+        return len(image_indices)
 
     @Slot(list, list)
     def add_tags(self, tags: list[str], image_indices: list[QModelIndex]):

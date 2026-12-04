@@ -12,7 +12,7 @@ from transformers import (AutoModelForImageTextToText, AutoProcessor,
 from transformers.utils.import_utils import is_torch_bf16_gpu_available
 
 import auto_captioning.captioning_thread as captioning_thread
-from utils.enums import CaptionDevice
+from utils.enums import CaptionDevice, CaptionOutputTarget
 from utils.image import Image
 
 
@@ -24,6 +24,8 @@ def replace_template_variable(match: re.Match, image: Image) -> str:
         return image.path.stem
     if template_variable in ('directory', 'folder'):
         return image.path.parent.name
+    if template_variable == 'caption':
+        return image.nl_caption
 
 
 def replace_template_variables(text: str, image: Image) -> str:
@@ -45,6 +47,8 @@ class AutoCaptioningModel:
     model_load_context_manager = nullcontext()
     transformers_model_class = AutoModelForImageTextToText
     image_mode = 'RGB'
+    # Taggers always save their output to the tags.
+    is_tagger = False
 
     def __init__(self,
                  captioning_thread_: 'captioning_thread.CaptioningThread',
@@ -64,7 +68,11 @@ class AutoCaptioningModel:
                                if self.device.type == 'cuda' else {})
         self.load_in_4_bit = caption_settings['load_in_4_bit']
         self.bad_words_string = caption_settings['bad_words']
-        self.remove_tag_separators = caption_settings['remove_tag_separators']
+        # Tag separators are only removed when the output is saved to the tags;
+        # a natural language caption keeps its commas.
+        self.remove_tag_separators = (
+            caption_settings['remove_tag_separators']
+            and caption_settings['output_target'] == CaptionOutputTarget.TAGS)
         self.generation_parameters = caption_settings['generation_parameters']
         self.beam_count = self.generation_parameters['num_beams']
         self.processor = None

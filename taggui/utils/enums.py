@@ -24,3 +24,16 @@ class CaptionPosition(str, Enum):
 class CaptionDevice(str, Enum):
     GPU = 'GPU if available'
     CPU = 'CPU'
+
+
+class CaptionOutputTarget(str, Enum):
+    """Where the output of a captioning model (not a tagger) is saved."""
+    NL_CAPTION = 'Caption (.caption.txt)'
+    TAGS = 'Tags (.txt)'
+
+
+class NlCaptionMode(str, Enum):
+    """What to do with an existing caption when saving to the caption."""
+    OVERWRITE = 'Overwrite caption'
+    APPEND = 'Append to caption'
+    SKIP = 'Skip images that have a caption'

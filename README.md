@@ -46,6 +46,40 @@ images.
 Any changes you make to the tags are also automatically saved to these `.txt`
 files.
 
+## Tags and Captions
+
+Each image can have tags and a natural language caption, kept in separate
+files next to the image:
+
+- `image.txt`: the tags, separated by the tag separator (`, ` by default).
+  They are edited in the `Image Tags` and `All Tags` panes.
+- `image.caption.txt`: the natural language caption, edited as free text in
+  the `Image Caption` pane (`View` -> `Image Caption`, focus with `Alt+D`).
+  It is saved automatically shortly after you stop typing, and each editing
+  session can be undone with `Edit` -> `Undo`.
+
+Moving, copying and deleting images also moves, copies and deletes both files.
+
+To convert captions that were previously generated into the tags, select the
+images and use `Edit` -> `Move Tags of Selected Images to Caption`.
+
+### Export Dataset
+
+Trainers such as AI Toolkit, diffusion-pipe and kohya read a single `.txt` file
+per image. `File` -> `Export Dataset...` copies the images to another folder
+with `.txt` files made from:
+
+- the tags only, or the caption only;
+- the tags and then the caption, or the caption and then the tags, joined with
+  a new line, a comma or a period (turn off tag shuffling in the trainer for
+  these formats);
+- the tags and the caption in separate `tags` and `caption` subfolders, each
+  with a copy of the images, to add both as datasets and train on both
+  versions of every image.
+
+The source files are never changed, and the export folder cannot be a folder
+that contains the source images.
+
 ## Automatic Captioning
 
 <img src='images/auto-captioner-v1.18.0.png' alt='Auto-captioner screenshot' width='100%'>
@@ -87,6 +121,7 @@ about each image into the prompt:
 - `{tags}`: The tags of the image, separated by commas.
 - `{name}`: The file name of the image without the extension.
 - `{directory}` or `{folder}`: The name of the directory containing the image.
+- `{caption}`: The natural language caption of the image.
 
 An example prompt using a template variable could be
 `Describe the image using the following tags as context: {tags}`.
@@ -95,8 +130,21 @@ image before the prompt is sent to the model.
 
 `Start caption with`: Generated captions will start with this text.
 
-`Remove tag separators in caption`: If checked, tag separators (commas by
-default) will be removed from the generated captions.
+`Save output to` (captioning models): `Caption (.caption.txt)` saves the
+generated text as the natural language caption of the image, and
+`Tags (.txt)` adds it to the tags, as in the original TagGUI. The PixAI Tagger
+always saves to the tags.
+
+`Existing caption` (when saving to the caption): overwrite the existing
+caption, append to it, or skip images that already have a caption (useful to
+resume a batch).
+
+A useful combination is to tag the images with the PixAI Tagger first and then
+caption them with JoyCaption using a prompt with `{tags}`, so that the caption
+uses the tags as context.
+
+`Remove tag separators in caption` (when saving to the tags): If checked, tag
+separators (commas by default) will be removed from the generated captions.
 
 `Discourage from caption`: Words or phrases that should not be present in the
 generated captions.
@@ -151,6 +199,10 @@ apply:
     - `caption:cat` will match images that have `cat` anywhere in the
       caption. For example, images with the tag `orange cat` or the
       tag `catastrophe`.
+- `nl`: Images that contain the filter term in the natural language caption,
+  ignoring case
+    - `nl:"yellow dress"` will match images whose caption mentions a yellow
+      dress.
 - `name`: Images that contain the filter term in the file name
     - `name:cat` will match images such as `cat-1.jpg` or `large_cat.png`.
 - `path`: Images that contain the filter term in the full file path

@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QMainWindow,
 from transformers import AutoTokenizer
 
 from dialogs.batch_reorder_tags_dialog import BatchReorderTagsDialog
+from dialogs.export_dataset_dialog import ExportDatasetDialog
 from dialogs.find_and_replace_dialog import FindAndReplaceDialog
 from dialogs.settings_dialog import SettingsDialog
 from models.image_list_model import ImageListModel
@@ -24,6 +25,7 @@ from utils.shortcuts import get_shortcut_manager
 from utils.utils import get_resource_path, pluralize
 from widgets.all_tags_editor import AllTagsEditor
 from widgets.auto_captioner import AutoCaptioner
+from widgets.image_caption_editor import ImageCaptionEditor
 from widgets.image_list import ImageList
 from widgets.image_tags_editor import ImageTagsEditor
 from widgets.image_viewer import ImageViewer
@@ -74,6 +76,13 @@ class MainWindow(QMainWindow):
             tag_separator)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,
                            self.image_tags_editor)
+        self.image_caption_editor = ImageCaptionEditor(
+            self.proxy_image_list_model, self.image_list_model)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea,
+                           self.image_caption_editor)
+        # Put the caption editor below the image tags editor.
+        self.splitDockWidget(self.image_tags_editor, self.image_caption_editor,
+                             Qt.Orientation.Vertical)
         self.all_tags_editor = AllTagsEditor(self.tag_counter_model)
         self.tag_counter_model.all_tags_list = (self.all_tags_editor
                                                 .all_tags_list)
@@ -105,6 +114,8 @@ class MainWindow(QMainWindow):
         self.toggle_image_list_action = QAction('Images', parent=self)
         self.toggle_image_tags_editor_action = QAction('Image Tags',
                                                        parent=self)
+        self.toggle_image_caption_editor_action = QAction('Image Caption',
+                                                          parent=self)
         self.toggle_all_tags_editor_action = QAction('All Tags', parent=self)
         self.toggle_auto_captioner_action = QAction('Auto-Captioner',
                                                     parent=self)
@@ -116,6 +127,7 @@ class MainWindow(QMainWindow):
             self.image_list_selection_model)
         self.connect_image_list_signals()
         self.connect_image_tags_editor_signals()
+        self.connect_image_caption_editor_signals()
         self.connect_all_tags_editor_signals()
         self.connect_auto_captioner_signals()
         # Forward any unhandled image changing key presses to the image list.
@@ -153,6 +165,9 @@ class MainWindow(QMainWindow):
             'focus_search_tags_box': (
                 self.all_tags_editor.raise_,
                 self.all_tags_editor.filter_line_edit.setFocus),
+            'focus_image_caption': (
+                self.image_caption_editor.raise_,
+                self.image_caption_editor.text_edit.setFocus),
             'focus_auto_captioning_button': (
                 self.auto_captioner.raise_,
                 self.auto_captioner.start_cancel_button.setFocus),
@@ -171,6 +186,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent):
         """Save the window geometry and state before closing."""
+        self.image_caption_editor.save_caption()
         self.settings.setValue('geometry', self.saveGeometry())
         self.settings.setValue('window_state', self.saveState())
         super().closeEvent(event)
@@ -197,6 +213,9 @@ class MainWindow(QMainWindow):
 
     def load_directory(self, path: Path, select_index: int = 0,
                        save_path_to_settings: bool = False):
+        # Save a caption that is still being edited before the images are
+        # reloaded.
+        self.image_caption_editor.save_caption()
         self.directory_path = path.resolve()
         if save_path_to_settings:
             self.settings.setValue('directory_path', str(self.directory_path))
@@ -211,6 +230,7 @@ class MainWindow(QMainWindow):
             self.proxy_image_list_model.index(select_index, 0))
         self.centralWidget().setCurrentWidget(self.image_viewer)
         self.reload_directory_action.setDisabled(False)
+        self.export_dataset_action.setDisabled(False)
         self.image_tags_editor.tag_input_box.setDisabled(False)
         self.auto_captioner.start_cancel_button.setDisabled(False)
 
@@ -303,6 +323,12 @@ class MainWindow(QMainWindow):
                                   self.reload_directory_action)
         self.reload_directory_action.triggered.connect(self.reload_directory)
         file_menu.addAction(self.reload_directory_action)
+        self.export_dataset_action = QAction('Export Dataset...', parent=self)
+        shortcut_manager.register('export_dataset', self.export_dataset_action)
+        self.export_dataset_action.triggered.connect(
+            self.show_export_dataset_dialog)
+        self.export_dataset_action.setDisabled(True)
+        file_menu.addAction(self.export_dataset_action)
         settings_action = QAction('Settings...', parent=self)
         shortcut_manager.register('settings', settings_action)
         settings_action.triggered.connect(self.show_settings_dialog)
@@ -347,22 +373,35 @@ class MainWindow(QMainWindow):
         remove_empty_tags_action.triggered.connect(
             self.remove_empty_tags)
         edit_menu.addAction(remove_empty_tags_action)
+        edit_menu.addSeparator()
+        move_tags_to_caption_action = QAction(
+            'Move Tags of Selected Images to Caption', parent=self)
+        shortcut_manager.register('move_tags_to_caption',
+                                  move_tags_to_caption_action)
+        move_tags_to_caption_action.triggered.connect(
+            self.move_tags_to_caption)
+        edit_menu.addAction(move_tags_to_caption_action)
 
         view_menu = menu_bar.addMenu('View')
         self.toggle_image_list_action.setCheckable(True)
         self.toggle_image_tags_editor_action.setCheckable(True)
+        self.toggle_image_caption_editor_action.setCheckable(True)
         self.toggle_all_tags_editor_action.setCheckable(True)
         self.toggle_auto_captioner_action.setCheckable(True)
         self.toggle_image_list_action.triggered.connect(
             lambda is_checked: self.image_list.setVisible(is_checked))
         self.toggle_image_tags_editor_action.triggered.connect(
             lambda is_checked: self.image_tags_editor.setVisible(is_checked))
+        self.toggle_image_caption_editor_action.triggered.connect(
+            lambda is_checked: self.image_caption_editor.setVisible(
+                is_checked))
         self.toggle_all_tags_editor_action.triggered.connect(
             lambda is_checked: self.all_tags_editor.setVisible(is_checked))
         self.toggle_auto_captioner_action.triggered.connect(
             lambda is_checked: self.auto_captioner.setVisible(is_checked))
         view_menu.addAction(self.toggle_image_list_action)
         view_menu.addAction(self.toggle_image_tags_editor_action)
+        view_menu.addAction(self.toggle_image_caption_editor_action)
         view_menu.addAction(self.toggle_all_tags_editor_action)
         view_menu.addAction(self.toggle_auto_captioner_action)
 
@@ -371,6 +410,41 @@ class MainWindow(QMainWindow):
         open_github_repository_action.triggered.connect(
             lambda: QDesktopServices.openUrl(QUrl(GITHUB_REPOSITORY_URL)))
         help_menu.addAction(open_github_repository_action)
+
+    @Slot()
+    def show_export_dataset_dialog(self):
+        # Save a caption that is still being edited so that it is exported.
+        self.image_caption_editor.save_caption()
+        ExportDatasetDialog(parent=self,
+                            image_list_model=self.image_list_model).exec()
+
+    @Slot()
+    def move_tags_to_caption(self):
+        """
+        Move the text of the tags of the selected images to their natural
+        language captions, for captions that were generated into the tags.
+        """
+        self.image_caption_editor.save_caption()
+        image_indices = self.image_list.get_selected_image_indices()
+        images_with_tags = [
+            index for index in image_indices
+            if self.image_list_model.data(index, Qt.ItemDataRole.UserRole).tags]
+        if not images_with_tags:
+            QMessageBox.information(self, 'Move Tags to Caption',
+                                    'The selected images have no tags.')
+            return
+        count = len(images_with_tags)
+        reply = QMessageBox.question(
+            self, 'Move Tags to Caption',
+            f'Move the tags of {count} selected '
+            f'{pluralize("image", count)} to '
+            f'{"its" if count == 1 else "their"} '
+            f'{pluralize("caption", count)} and clear the tags? The text is '
+            f'added after any existing caption. This can be undone.')
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        self.image_list_model.move_tags_to_nl_caption(images_with_tags,
+                                                      overwrite=False)
 
     @Slot()
     def update_undo_and_redo_actions(self):
@@ -501,6 +575,15 @@ class MainWindow(QMainWindow):
         self.image_tags_editor.tag_input_box.tags_addition_requested.connect(
             self.image_list_model.add_tags)
 
+    def connect_image_caption_editor_signals(self):
+        self.image_list_selection_model.currentChanged.connect(
+            self.image_caption_editor.load_image_caption)
+        self.image_list_model.nl_caption_changed.connect(
+            self.image_caption_editor.reload_if_changed)
+        self.image_caption_editor.visibilityChanged.connect(
+            lambda: self.toggle_image_caption_editor_action.setChecked(
+                self.image_caption_editor.isVisible()))
+
     @Slot()
     def set_image_list_filter_text(self, selected_tag: str):
         """
@@ -538,6 +621,8 @@ class MainWindow(QMainWindow):
                 self.all_tags_editor.isVisible()))
 
     def connect_auto_captioner_signals(self):
+        self.auto_captioner.nl_caption_generated.connect(
+            self.image_list_model.update_image_nl_caption)
         self.auto_captioner.caption_generated.connect(
             lambda image_index, _, tags:
             self.image_list_model.update_image_tags(image_index, tags))

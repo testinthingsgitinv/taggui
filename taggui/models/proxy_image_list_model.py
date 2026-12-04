@@ -8,6 +8,14 @@ from models.image_list_model import ImageListModel
 from utils.image import Image
 
 
+def does_nl_caption_match(image: Image, filter_term: str) -> bool:
+    """
+    Whether the natural language caption contains the filter term, ignoring
+    case (unlike the tag filters, since captions are prose).
+    """
+    return fnmatchcase(image.nl_caption.lower(), f'*{filter_term.lower()}*')
+
+
 class ProxyImageListModel(QSortFilterProxyModel):
     def __init__(self, image_list_model: ImageListModel,
                  tokenizer: PreTrainedTokenizerBase, tag_separator: str):
@@ -22,6 +30,7 @@ class ProxyImageListModel(QSortFilterProxyModel):
         if isinstance(filter_, str):
             return (fnmatchcase(self.tag_separator.join(image.tags),
                                 f'*{filter_}*')
+                    or does_nl_caption_match(image, filter_)
                     or fnmatchcase(str(image.path), f'*{filter_}*'))
         if len(filter_) == 1:
             return self.does_image_match_filter(image, filter_[0])
@@ -33,6 +42,8 @@ class ProxyImageListModel(QSortFilterProxyModel):
             if filter_[0] == 'caption':
                 caption = self.tag_separator.join(image.tags)
                 return fnmatchcase(caption, f'*{filter_[1]}*')
+            if filter_[0] == 'nl':
+                return does_nl_caption_match(image, filter_[1])
             if filter_[0] == 'name':
                 return fnmatchcase(image.path.name, f'*{filter_[1]}*')
             if filter_[0] == 'path':

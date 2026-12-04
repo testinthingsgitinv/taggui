@@ -50,7 +50,7 @@ class FilterLineEdit(QLineEdit):
                                     | QuotedString(quote_char="'",
                                                    esc_char='\\')
                                     | Word(printables, exclude_chars='()'))
-        string_filter_keys = ['tag', 'caption', 'name', 'path']
+        string_filter_keys = ['tag', 'caption', 'nl', 'name', 'path']
         string_filter_expressions = [Group(CaselessLiteral(key) + Suppress(':')
                                            + optionally_quoted_string)
                                      for key in string_filter_keys]
@@ -266,11 +266,12 @@ class ImageListView(QListView):
         move_directory_path = Path(move_directory_path)
         for image in selected_images:
             try:
+                # The text files are listed before the image is moved.
+                sidecar_file_paths = image.get_sidecar_file_paths()
                 image.path.replace(move_directory_path / image.path.name)
-                caption_file_path = image.path.with_suffix('.txt')
-                if caption_file_path.exists():
-                    caption_file_path.replace(
-                        move_directory_path / caption_file_path.name)
+                for sidecar_file_path in sidecar_file_paths:
+                    sidecar_file_path.replace(
+                        move_directory_path / sidecar_file_path.name)
             except OSError:
                 QMessageBox.critical(self, 'Error',
                                      f'Failed to move {image.path} to '
@@ -294,9 +295,8 @@ class ImageListView(QListView):
         for image in selected_images:
             try:
                 shutil.copy(image.path, copy_directory_path)
-                caption_file_path = image.path.with_suffix('.txt')
-                if caption_file_path.exists():
-                    shutil.copy(caption_file_path, copy_directory_path)
+                for sidecar_file_path in image.get_sidecar_file_paths():
+                    shutil.copy(sidecar_file_path, copy_directory_path)
             except OSError:
                 QMessageBox.critical(self, 'Error',
                                      f'Failed to copy {image.path} to '
@@ -315,17 +315,16 @@ class ImageListView(QListView):
         if reply != QMessageBox.StandardButton.Yes:
             return
         for image in selected_images:
+            sidecar_file_paths = image.get_sidecar_file_paths()
             image_file = QFile(image.path)
             if not image_file.moveToTrash():
                 QMessageBox.critical(self, 'Error',
                                      f'Failed to delete {image.path}.')
-            caption_file_path = image.path.with_suffix('.txt')
-            caption_file = QFile(caption_file_path)
-            if caption_file.exists():
-                if not caption_file.moveToTrash():
+            for sidecar_file_path in sidecar_file_paths:
+                if not QFile(sidecar_file_path).moveToTrash():
                     QMessageBox.critical(self, 'Error',
                                          f'Failed to delete '
-                                         f'{caption_file_path}.')
+                                         f'{sidecar_file_path}.')
         self.directory_reload_requested.emit()
 
     @Slot()

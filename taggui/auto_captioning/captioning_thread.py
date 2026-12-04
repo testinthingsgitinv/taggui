@@ -8,7 +8,7 @@ from PySide6.QtCore import QModelIndex, QThread, Qt, Signal
 from auto_captioning.auto_captioning_model import AutoCaptioningModel
 from auto_captioning.models_list import get_model_class
 from models.image_list_model import ImageListModel
-from utils.enums import CaptionPosition
+from utils.enums import CaptionOutputTarget, CaptionPosition, NlCaptionMode
 from utils.image import Image
 from utils.settings import get_tag_separator
 
@@ -59,6 +59,8 @@ class CaptioningThread(QThread):
     # third parameter must be declared as `list` instead of `list[str]` for it
     # to work.
     caption_generated = Signal(QModelIndex, str, list)
+    # The image index and its new natural language caption.
+    nl_caption_generated = Signal(QModelIndex, str)
     progress_bar_update_requested = Signal(int)
 
     def __init__(self, parent, image_list_model: ImageListModel,
@@ -98,6 +100,11 @@ class CaptioningThread(QThread):
             are_multiple_images_selected, captioning_start_datetime)
         print(captioning_message)
         caption_position = self.caption_settings['caption_position']
+        is_nl_caption_output = (
+            not model.is_tagger
+            and self.caption_settings['output_target']
+            == CaptionOutputTarget.NL_CAPTION)
+        nl_caption_mode = self.caption_settings['nl_caption_mode']
         for i, image_index in enumerate(self.selected_image_indices):
             start_time = perf_counter()
             if self.is_canceled:
@@ -105,6 +112,13 @@ class CaptioningThread(QThread):
                 return
             image: Image = self.image_list_model.data(image_index,
                                                       Qt.ItemDataRole.UserRole)
+            if (is_nl_caption_output and image.nl_caption
+                    and nl_caption_mode == NlCaptionMode.SKIP):
+                print(f'Skipping {image.path.name} because it already has a '
+                      f'caption.')
+                if are_multiple_images_selected:
+                    self.progress_bar_update_requested.emit(i + 1)
+                continue
             image_prompt = model.get_image_prompt(image)
             try:
                 model_inputs = model.get_model_inputs(image_prompt, image)
@@ -114,8 +128,16 @@ class CaptioningThread(QThread):
                 continue
             caption, console_output_caption = model.generate_caption(
                 model_inputs, image_prompt)
-            tags = add_caption_to_tags(image.tags, caption, caption_position)
-            self.caption_generated.emit(image_index, caption, tags)
+            if is_nl_caption_output:
+                caption = caption.strip()
+                if (nl_caption_mode == NlCaptionMode.APPEND
+                        and image.nl_caption):
+                    caption = f'{image.nl_caption}\n{caption}'
+                self.nl_caption_generated.emit(image_index, caption)
+            else:
+                tags = add_caption_to_tags(image.tags, caption,
+                                           caption_position)
+                self.caption_generated.emit(image_index, caption, tags)
             if are_multiple_images_selected:
                 self.progress_bar_update_requested.emit(i + 1)
             if i == 0 and not are_multiple_images_selected:

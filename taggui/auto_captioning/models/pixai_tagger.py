@@ -107,6 +107,7 @@ def select_tags(results: dict, settings: dict) -> list[tuple[str, float]]:
 
 class PixaiTagger(AutoCaptioningModel):
     image_mode = 'RGBA'
+    is_tagger = True
 
     def __init__(self,
                  captioning_thread_: 'captioning_thread.CaptioningThread',

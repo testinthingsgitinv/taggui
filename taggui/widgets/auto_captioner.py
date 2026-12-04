@@ -18,7 +18,8 @@ from auto_captioning.models_list import MODELS, get_model_class
 from dialogs.caption_multiple_images_dialog import CaptionMultipleImagesDialog
 from models.image_list_model import ImageListModel
 from utils.big_widgets import TallPushButton
-from utils.enums import CaptionDevice, CaptionPosition
+from utils.enums import (CaptionDevice, CaptionOutputTarget, CaptionPosition,
+                         NlCaptionMode)
 from utils.settings import DEFAULT_SETTINGS, get_settings, get_tag_separator
 from utils.settings_widgets import (FocusedScrollSettingsComboBox,
                                     FocusedScrollSettingsDoubleSpinBox,
@@ -78,6 +79,14 @@ class CaptionSettingsForm(QVBoxLayout):
         self.caption_position_combo_box = FocusedScrollSettingsComboBox(
             key='caption_position')
         self.caption_position_combo_box.addItems(list(CaptionPosition))
+        # Captioning models (not taggers) can save their output to the natural
+        # language caption (`.caption.txt`) or to the tags (`.txt`).
+        self.output_target_combo_box = FocusedScrollSettingsComboBox(
+            key='caption_output_target')
+        self.output_target_combo_box.addItems(list(CaptionOutputTarget))
+        self.nl_caption_mode_combo_box = FocusedScrollSettingsComboBox(
+            key='nl_caption_mode')
+        self.nl_caption_mode_combo_box.addItems(list(NlCaptionMode))
         self.device_combo_box = FocusedScrollSettingsComboBox(key='device')
         self.device_combo_box.addItems(list(CaptionDevice))
         self.load_in_4_bit_container = QWidget()
@@ -107,7 +116,14 @@ class CaptionSettingsForm(QVBoxLayout):
         self.caption_start_label = QLabel('Start caption with')
         basic_settings_form.addRow(self.caption_start_label,
                                    self.caption_start_line_edit)
-        basic_settings_form.addRow('Caption position',
+        self.output_target_label = QLabel('Save output to')
+        basic_settings_form.addRow(self.output_target_label,
+                                   self.output_target_combo_box)
+        self.nl_caption_mode_label = QLabel('Existing caption')
+        basic_settings_form.addRow(self.nl_caption_mode_label,
+                                   self.nl_caption_mode_combo_box)
+        self.caption_position_label = QLabel('Caption position')
+        basic_settings_form.addRow(self.caption_position_label,
                                    self.caption_position_combo_box)
         self.device_label = QLabel('Device')
         basic_settings_form.addRow(self.device_label, self.device_combo_box)
@@ -250,6 +266,8 @@ class CaptionSettingsForm(QVBoxLayout):
 
         self.model_combo_box.currentTextChanged.connect(
             self.show_settings_for_model)
+        self.output_target_combo_box.currentTextChanged.connect(
+            self.update_output_settings_visibility)
         self.device_combo_box.currentTextChanged.connect(
             self.set_load_in_4_bit_visibility)
         self.toggle_advanced_settings_form_button.clicked.connect(
@@ -303,6 +321,32 @@ class CaptionSettingsForm(QVBoxLayout):
         for widget in non_tagger_widgets:
             widget.setVisible(not is_tagger_model)
         self.set_load_in_4_bit_visibility(self.device_combo_box.currentText())
+        self.update_output_settings_visibility()
+
+    @Slot()
+    def update_output_settings_visibility(self):
+        """
+        Show the caption settings when the output goes to the natural language
+        caption and the tag settings when it goes to the tags. Taggers always
+        save to the tags.
+        """
+        model_id = self.model_combo_box.currentText()
+        is_tagger_model = get_model_class(model_id) == PixaiTagger
+        is_nl_caption_output = (
+            not is_tagger_model
+            and self.output_target_combo_box.currentText()
+            == CaptionOutputTarget.NL_CAPTION)
+        for widget in (self.output_target_label,
+                       self.output_target_combo_box):
+            widget.setVisible(not is_tagger_model)
+        for widget in (self.nl_caption_mode_label,
+                       self.nl_caption_mode_combo_box):
+            widget.setVisible(is_nl_caption_output)
+        for widget in (self.caption_position_label,
+                       self.caption_position_combo_box):
+            widget.setVisible(not is_nl_caption_output)
+        self.remove_tag_separators_container.setVisible(
+            not is_tagger_model and not is_nl_caption_output)
 
     @Slot(str)
     def set_load_in_4_bit_visibility(self, device: str):
@@ -332,6 +376,8 @@ class CaptionSettingsForm(QVBoxLayout):
             'prompt': self.prompt_text_edit.toPlainText(),
             'caption_start': self.caption_start_line_edit.text(),
             'caption_position': self.caption_position_combo_box.currentText(),
+            'output_target': self.output_target_combo_box.currentText(),
+            'nl_caption_mode': self.nl_caption_mode_combo_box.currentText(),
             'device': self.device_combo_box.currentText(),
             'gpu_index': self.gpu_index_spin_box.value(),
             'load_in_4_bit': self.load_in_4_bit_check_box.isChecked(),
@@ -379,6 +425,7 @@ def restore_stdout_and_stderr():
 
 class AutoCaptioner(QDockWidget):
     caption_generated = Signal(QModelIndex, str, list)
+    nl_caption_generated = Signal(QModelIndex, str)
 
     def __init__(self, image_list_model: ImageListModel,
                  image_list: ImageList):
@@ -500,7 +547,14 @@ class AutoCaptioner(QDockWidget):
                                         .show_alert_check_box.isChecked())
         self.set_is_captioning(True)
         caption_settings = self.caption_settings_form.get_caption_settings()
-        if caption_settings['caption_position'] != CaptionPosition.DO_NOT_ADD:
+        is_tagger_model = (get_model_class(caption_settings['model_id'])
+                           == PixaiTagger)
+        is_nl_caption_output = (
+            not is_tagger_model
+            and caption_settings['output_target']
+            == CaptionOutputTarget.NL_CAPTION)
+        if (is_nl_caption_output or caption_settings['caption_position']
+                != CaptionPosition.DO_NOT_ADD):
             self.image_list_model.add_to_undo_stack(
                 action_name=f'Generate '
                             f'{pluralize("Caption", selected_image_count)}',
@@ -524,6 +578,8 @@ class AutoCaptioner(QDockWidget):
             self.console_text_edit.clear)
         self.captioning_thread.caption_generated.connect(
             self.caption_generated)
+        self.captioning_thread.nl_caption_generated.connect(
+            self.nl_caption_generated)
         self.captioning_thread.progress_bar_update_requested.connect(
             self.progress_bar.setValue)
         self.captioning_thread.finished.connect(

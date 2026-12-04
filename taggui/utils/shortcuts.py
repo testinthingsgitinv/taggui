@@ -41,6 +41,7 @@ SHORTCUT_DEFINITIONS = (
                        ('Ctrl+L',)),
     ShortcutDefinition('reload_directory', 'Reload Directory', 'File',
                        ('Ctrl+Shift+L', 'F5')),
+    ShortcutDefinition('export_dataset', 'Export Dataset...', 'File', ()),
     ShortcutDefinition('settings', 'Settings...', 'File', ('Ctrl+Alt+S',)),
     ShortcutDefinition('exit', 'Exit', 'File', ('Ctrl+W',)),
     # Edit
@@ -54,6 +55,8 @@ SHORTCUT_DEFINITIONS = (
                        'Edit', ('Ctrl+D',)),
     ShortcutDefinition('remove_empty_tags', 'Remove Empty Tags', 'Edit',
                        ('Ctrl+E',)),
+    ShortcutDefinition('move_tags_to_caption',
+                       'Move Tags of Selected Images to Caption', 'Edit', ()),
     # Navigation
     ShortcutDefinition('previous_image', 'Previous image', 'Navigation',
                        ('Ctrl+Up',)),
@@ -71,6 +74,8 @@ SHORTCUT_DEFINITIONS = (
                        'Navigation', ('Alt+I',)),
     ShortcutDefinition('focus_search_tags_box', 'Focus the Search Tags box',
                        'Navigation', ('Alt+S',)),
+    ShortcutDefinition('focus_image_caption', 'Focus the Image Caption box',
+                       'Navigation', ('Alt+D',)),
     ShortcutDefinition('focus_auto_captioning_button',
                        'Focus the Start Auto-Captioning button', 'Navigation',
                        ('Alt+C',)),
